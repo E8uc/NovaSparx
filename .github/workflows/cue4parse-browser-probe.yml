@@ -35,7 +35,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: FabianFG/CUE4Parse
-          ref: cfff57a0483501e0fa555dff5bf542748afe0bab
+          ref: eecbd416f358460e8552de93b4f6157ddd673a85
           path: tools/upstream-cue4parse
 
       - name: Setup .NET 10
