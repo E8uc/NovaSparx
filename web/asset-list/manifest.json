@@ -1,9 +1,9 @@
 {
   "schema": "novasparx.asset-list.v1",
-  "builtAt": "2026-09-25T01:00:46.468586+00:00",
+  "builtAt": "2026-09-26T23:50:51.050765+00:00",
   "fortniteVersion": "\u002B\u002BFortnite\u002BRelease-42.20-CL-58011042-Windows",
-  "entries": 2094132,
-  "bytes": 13798166,
-  "sha256": "3061c8aec22592f8b6c878c1f851520e4e4c5b2bb633d5a174b345ae0fa24c45",
+  "entries": 2098990,
+  "bytes": 13834794,
+  "sha256": "67661664298f38efdcfcf7e48a4bf13d2e29f0be7f937e19cb99f1b5c7398634",
   "path": "fortnite_assets.gz"
 }
