@@ -9,6 +9,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- IoStore v10/AES-CTR must match the verified browser Texture parser.
+         Keep this indexing-only dependency independent of the hosted backend. -->
+    <PackageReference Include="CUE4Parse" Version="1.2.2.202609" />
+    <PackageReference Include="CUE4Parse-Conversion" Version="1.2.2.202609" />
     <ProjectReference Include="../../NovaSparx.Backend.csproj" />
   </ItemGroup>
 </Project>
