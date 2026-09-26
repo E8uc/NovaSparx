@@ -22,7 +22,9 @@ for target in fixture['selected']:
         data = json.load(source)
     actual = data['items'].get(key)
     expected = target['containerToc']
-    if not actual or actual.casefold() != expected.casefold():
+    # Desktop captures IoStoreReader.Name (basename), while the index stores
+    # IoStoreReader.Path (the exact manifest-relative container path).
+    if not actual or actual.replace('\\', '/').rsplit('/', 1)[-1].casefold() != expected.replace('\\', '/').rsplit('/', 1)[-1].casefold():
         raise SystemExit(f'Wrong/missing live Texture location: {key}: index={actual!r}, desktop={expected!r}')
     proof.append({'path': target['path'], 'toc': actual, 'shard': shard,
                   'rootClass': target['rootClass'], 'pixelsSha256': target['pixelsSha256']})
