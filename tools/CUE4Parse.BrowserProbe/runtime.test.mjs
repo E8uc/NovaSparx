@@ -1284,6 +1284,525 @@ try {
     );
   }
 
+  if (process.env.REQUIRE_ASSET_REFERENCES === '1') {
+    const meshPath =
+      'Engine/Content/EditorMeshes/Camera/SM_CineCam.uasset';
+
+    const live =
+      await (
+        liveManifestPromise ||=
+          resolveRawManifest(
+            LIVE_MANIFEST_ENDPOINT
+          )
+      );
+
+    const meshLocation =
+      await page.evaluate(
+        async assetPath => {
+          const bounded =
+            async (
+              response,
+              max
+            ) => {
+              if (!response.ok) {
+                throw new Error(
+                  'Location index HTTP ' +
+                  response.status
+                );
+              }
+
+              const reader =
+                response.body
+                  .getReader();
+
+              const chunks = [];
+              let size = 0;
+
+              try {
+                for (;;) {
+                  const {
+                    value,
+                    done
+                  } =
+                    await reader
+                      .read();
+
+                  if (done) {
+                    break;
+                  }
+
+                  size +=
+                    value.length;
+
+                  if (
+                    size >
+                    max
+                  ) {
+                    throw new Error(
+                      'Location index byte budget exceeded'
+                    );
+                  }
+
+                  chunks.push(
+                    value
+                  );
+                }
+              } finally {
+                await reader
+                  .cancel();
+
+                reader
+                  .releaseLock();
+              }
+
+              return new Blob(
+                chunks
+              );
+            };
+
+          const meta =
+            JSON.parse(
+              await (
+                await bounded(
+                  await fetch(
+                    '/location-index/manifest.json'
+                  ),
+                  128 * 1024
+                )
+              )
+                .text()
+            );
+
+          if (
+            meta.schema !==
+              'novasparx.asset-locations.v1' ||
+            meta.hash !==
+              'fnv1a32-low-byte'
+          ) {
+            throw new Error(
+              'Location index schema mismatch'
+            );
+          }
+
+          const key =
+            assetPath
+              .replaceAll(
+                '\\',
+                '/'
+              )
+              .replace(
+                /^\/+/
+                ,
+                ''
+              )
+              .toLowerCase();
+
+          let hash =
+            2166136261;
+
+          for (
+            const byte of
+            new TextEncoder()
+              .encode(
+                key
+              )
+          ) {
+            hash =
+              Math.imul(
+                hash ^ byte,
+                16777619
+              ) >>>
+              0;
+          }
+
+          const shard =
+            (
+              hash &
+              255
+            )
+              .toString(
+                16
+              )
+              .padStart(
+                2,
+                '0'
+              );
+
+          const compressed =
+            await bounded(
+              await fetch(
+                '/location-index/' +
+                shard +
+                '.json.gz'
+              ),
+              3 * 1024 * 1024
+            );
+
+          const expanded =
+            await bounded(
+              new Response(
+                compressed
+                  .stream()
+                  .pipeThrough(
+                    new DecompressionStream(
+                      'gzip'
+                    )
+                  )
+              ),
+              24 * 1024 * 1024
+            );
+
+          const data =
+            JSON.parse(
+              await expanded
+                .text()
+            );
+
+          if (
+            data.schema !==
+              meta.schema ||
+            data.valueProperty !==
+              'toc' ||
+            !Object.hasOwn(
+              data.items ||
+              {},
+              key
+            )
+          ) {
+            throw new Error(
+              'StaticMesh is absent from the location index'
+            );
+          }
+
+          const toc =
+            data.items[
+              key
+            ];
+
+          if (
+            typeof toc !==
+              'string' ||
+            !toc.endsWith(
+              '.utoc'
+            ) ||
+            toc.includes(
+              '..'
+            )
+          ) {
+            throw new Error(
+              'Invalid indexed StaticMesh container'
+            );
+          }
+
+          return {
+            path:
+              key,
+            toc,
+            shard
+          };
+        },
+        meshPath
+      );
+
+    console.log(
+      'STATIC_MESH_LOCATION_RESOLVED',
+      JSON.stringify(
+        meshLocation
+      )
+    );
+
+    const relayBeforeReferences = {
+      requests:
+        relayRequests,
+      bytes:
+        relayBytes
+    };
+
+    const referenceResult =
+      await page.evaluate(
+        async ({
+          assetPath,
+          containerToc,
+          manifestUrl,
+          chunkBase
+        }) => {
+          return await new Promise(
+            (
+              resolve,
+              reject
+            ) => {
+              const params =
+                new URLSearchParams({
+                  test:
+                    'resolve-references-relay',
+                  path:
+                    assetPath,
+                  toc:
+                    containerToc,
+                  manifest:
+                    manifestUrl,
+                  chunkBase,
+                  mappingsApi:
+                    'https://api.fortniteapi.com/v1/mappings',
+                  aesApi:
+                    'https://export-service-new.dillyapis.com/v1/aes',
+                  relay:
+                    '/edge/range'
+                });
+
+              const worker =
+                new Worker(
+                  '/worker.js?' +
+                  params.toString(),
+                  {
+                    type:
+                      'module'
+                  }
+                );
+
+              let referenceMessage =
+                null;
+
+              const timeout =
+                setTimeout(
+                  () => {
+                    worker.terminate();
+                    reject(
+                      new Error(
+                        'StaticMesh reference worker timed out'
+                      )
+                    );
+                  },
+                  300000
+                );
+
+              const fail =
+                error => {
+                  clearTimeout(
+                    timeout
+                  );
+
+                  worker
+                    .terminate();
+
+                  reject(
+                    error instanceof
+                      Error
+                      ? error
+                      : new Error(
+                          String(
+                            error
+                          )
+                        )
+                  );
+                };
+
+              worker.onerror =
+                event =>
+                  fail(
+                    new Error(
+                      event.message ||
+                      'StaticMesh reference worker failed'
+                    )
+                  );
+
+              worker.onmessage =
+                event => {
+                  const message =
+                    event.data ||
+                    {};
+
+                  if (
+                    message.type ===
+                      'error'
+                  ) {
+                    fail(
+                      new Error(
+                        message.error ||
+                        'StaticMesh reference worker failed'
+                      )
+                    );
+
+                    return;
+                  }
+
+                  if (
+                    message.type ===
+                      'references'
+                  ) {
+                    referenceMessage = {
+                      path:
+                        String(
+                          message.path ||
+                          ''
+                        ),
+                      exportType:
+                        String(
+                          message.exportType ||
+                          ''
+                        ),
+                      references:
+                        Array.isArray(
+                          message.references
+                        )
+                          ? message.references
+                          : []
+                    };
+
+                    return;
+                  }
+
+                  if (
+                    message.type ===
+                      'done'
+                  ) {
+                    if (
+                      Number(
+                        message.exitCode
+                      ) !==
+                      0
+                    ) {
+                      fail(
+                        new Error(
+                          'StaticMesh reference worker exited with ' +
+                          message.exitCode
+                        )
+                      );
+
+                      return;
+                    }
+
+                    if (
+                      !referenceMessage
+                    ) {
+                      fail(
+                        new Error(
+                          'StaticMesh reference worker completed without references'
+                        )
+                      );
+
+                      return;
+                    }
+
+                    clearTimeout(
+                      timeout
+                    );
+
+                    worker
+                      .terminate();
+
+                    resolve(
+                      referenceMessage
+                    );
+                  }
+                };
+            }
+          );
+        },
+        {
+          assetPath:
+            meshPath,
+          containerToc:
+            meshLocation.toc,
+          manifestUrl:
+            live.source,
+          chunkBase:
+            LIVE_CHUNK_BASE
+        }
+      );
+
+    assert.match(
+      referenceResult.exportType,
+      /StaticMesh/i,
+      'Reference runtime did not construct a StaticMesh root'
+    );
+
+    assert.ok(
+      referenceResult.references.length >
+        0,
+      'StaticMesh reference runtime returned no Material dependencies'
+    );
+
+    for (
+      const item of
+      referenceResult.references
+    ) {
+      assert.equal(
+        typeof item.slot,
+        'string'
+      );
+
+      assert.match(
+        String(
+          item.packageId ||
+          ''
+        ),
+        /^[0-9a-f]{16}$/i,
+        'StaticMesh reference runtime returned an invalid PackageId'
+      );
+    }
+
+    assert.equal(
+      new Set(
+        referenceResult.references
+          .map(
+            item =>
+              String(
+                item.packageId
+              )
+                .toLowerCase()
+          )
+      )
+        .size,
+      referenceResult
+        .references
+        .length,
+      'StaticMesh reference runtime returned duplicate Material PackageIds'
+    );
+
+    const referenceNetwork = {
+      requests:
+        relayRequests -
+        relayBeforeReferences
+          .requests,
+      bytes:
+        relayBytes -
+        relayBeforeReferences
+          .bytes
+    };
+
+    assert.ok(
+      referenceNetwork.requests >
+        0,
+      'StaticMesh reference runtime never used the bounded range relay'
+    );
+
+    assert.ok(
+      referenceNetwork.bytes >
+        0,
+      'StaticMesh reference runtime transferred no relay bytes'
+    );
+
+    result.staticMeshReferencesProven =
+      true;
+
+    result.staticMeshReferenceFixture = {
+      location:
+        meshLocation,
+      referenceResult,
+      network:
+        referenceNetwork
+    };
+
+    console.log(
+      'STATIC_MESH_REFERENCES_PROVEN',
+      JSON.stringify(
+        result
+          .staticMeshReferenceFixture
+      )
+    );
+  }
+
   if (process.env.REQUIRE_PUBLIC_SOURCE_CORS === '1') {
     const live = await (liveManifestPromise ||= resolveRawManifest(LIVE_MANIFEST_ENDPOINT));
     assert.ok(liveChunkPaths.length > 0, 'No live BuildPatch chunk path was observed for CORS proof');
