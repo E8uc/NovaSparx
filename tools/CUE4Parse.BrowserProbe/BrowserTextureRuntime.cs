@@ -512,10 +512,13 @@ internal static class BrowserTextureRuntime
             Path.GetFileNameWithoutExtension(
                 canonicalPath);
 
-        var rootObject =
+        var rootPackage =
             provider
                 .LoadPackage(
-                    targetEntry)
+                    targetEntry);
+
+        var rootObject =
+            rootPackage
                 .GetExport(
                     objectName);
 
@@ -527,23 +530,123 @@ internal static class BrowserTextureRuntime
                     $"The exact package root is {rootObject.GetType().Name}, export type {rootObject.ExportType}; expected UStaticMesh.");
             }
 
-            var materialPaths =
-                mesh.StaticMaterials
-                    .Select(
-                        material =>
-                            material.MaterialInterface
-                                ?.ResolvedObject
-                                ?.GetPathName())
-                    .Where(
-                        path =>
-                            !string.IsNullOrWhiteSpace(
-                                path))
-                    .Select(
-                        path =>
-                            path!)
-                    .Distinct(
-                        StringComparer.OrdinalIgnoreCase)
-                    .ToArray();
+            if (rootPackage is not IoPackage ioPackage)
+            {
+                throw new InvalidDataException(
+                    "The StaticMesh root package is not an IoStore package.");
+            }
+
+            var header =
+                targetReader.ContainerHeader
+                ?? throw new InvalidDataException(
+                    "The target IoStore container header is unavailable.");
+
+            var packageId =
+                targetEntry.ChunkId
+                    .AsPackageId();
+
+            var storeIndex =
+                Array.IndexOf(
+                    header.PackageIds,
+                    packageId);
+
+            if (storeIndex < 0 ||
+                storeIndex >=
+                    header.StoreEntries.Length)
+            {
+                throw new InvalidDataException(
+                    "The StaticMesh package has no container store entry.");
+            }
+
+            var importedPackages =
+                header.StoreEntries[
+                    storeIndex]
+                    .ImportedPackages
+                ?? [];
+
+            var materials =
+                new List<object>();
+
+            foreach (var slot in
+                     mesh.StaticMaterials)
+            {
+                cancellationToken
+                    .ThrowIfCancellationRequested();
+
+                var material =
+                    slot.MaterialInterface;
+
+                if (material is null ||
+                    material.IsNull ||
+                    !material.IsImport)
+                {
+                    continue;
+                }
+
+                var importIndex =
+                    -material.Index - 1;
+
+                if (importIndex < 0 ||
+                    importIndex >=
+                        ioPackage.ImportMap.Length)
+                {
+                    continue;
+                }
+
+                var objectIndex =
+                    ioPackage.ImportMap[
+                        importIndex];
+
+                if (!objectIndex.IsPackageImport)
+                {
+                    continue;
+                }
+
+                var packageImport =
+                    objectIndex
+                        .AsPackageImportRef;
+
+                if (packageImport.ImportedPackageIndex >=
+                    importedPackages.Length)
+                {
+                    continue;
+                }
+
+                var materialPackageId =
+                    importedPackages[
+                        packageImport
+                            .ImportedPackageIndex];
+
+                var sameContainer =
+                    targetReader
+                        .PackageIdIndex
+                        .TryGetValue(
+                            materialPackageId,
+                            out var materialFile);
+
+                materials.Add(
+                    new
+                    {
+                        slot =
+                            slot.MaterialSlotName.Text,
+                        packageId =
+                            materialPackageId.id
+                                .ToString(
+                                    "X16"),
+                        path =
+                            sameContainer
+                                ? NormalizeAssetPath(
+                                    materialFile!.Path)
+                                : string.Empty,
+                        sameContainer
+                    });
+            }
+
+            if (materials.Count == 0)
+            {
+                throw new InvalidDataException(
+                    "The StaticMesh exposed no typed MaterialInterface package references.");
+            }
 
             Console.WriteLine(
                 "NOVASPARX_MESH_MATERIALS|" +
@@ -552,8 +655,9 @@ internal static class BrowserTextureRuntime
                     {
                         path =
                             canonicalPath,
-                        materials =
-                            materialPaths
+                        container =
+                            targetReader.Name,
+                        materials
                     }));
 
             return;
