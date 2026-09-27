@@ -5,6 +5,7 @@ using CUE4Parse.Encryption.Aes;
 using CUE4Parse.FileProvider;
 using CUE4Parse.UE4.Assets;
 using CUE4Parse.UE4.Assets.Exports.Texture;
+using CUE4Parse.UE4.Assets.Exports.StaticMesh;
 using CUE4Parse.UE4.IO;
 using CUE4Parse.UE4.IO.Objects;
 using CUE4Parse.UE4.Readers;
@@ -30,6 +31,9 @@ internal static class BrowserTextureRuntime
     [DynamicDependency(
         DynamicallyAccessedMemberTypes.PublicParameterlessConstructor,
         typeof(UTexture2D))]
+    [DynamicDependency(
+        DynamicallyAccessedMemberTypes.PublicParameterlessConstructor,
+        typeof(UStaticMesh))]
     public static async Task RunAsync(
         string assetPath,
         string containerToc,
@@ -38,7 +42,8 @@ internal static class BrowserTextureRuntime
         string mappingsApiUrl,
         string aesApiUrl,
         int maxPreviewSize,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool resolveMeshMaterials = false)
     {
         if (!OperatingSystem.IsBrowser())
             throw new PlatformNotSupportedException(
@@ -513,6 +518,46 @@ internal static class BrowserTextureRuntime
                     targetEntry)
                 .GetExport(
                     objectName);
+
+        if (resolveMeshMaterials)
+        {
+            if (rootObject is not UStaticMesh mesh)
+            {
+                throw new InvalidDataException(
+                    $"The exact package root is {rootObject.GetType().Name}, export type {rootObject.ExportType}; expected UStaticMesh.");
+            }
+
+            var materialPaths =
+                mesh.StaticMaterials
+                    .Select(
+                        material =>
+                            material.MaterialInterface
+                                ?.ResolvedObject
+                                ?.GetPathName())
+                    .Where(
+                        path =>
+                            !string.IsNullOrWhiteSpace(
+                                path))
+                    .Select(
+                        path =>
+                            path!)
+                    .Distinct(
+                        StringComparer.OrdinalIgnoreCase)
+                    .ToArray();
+
+            Console.WriteLine(
+                "NOVASPARX_MESH_MATERIALS|" +
+                JsonSerializer.Serialize(
+                    new
+                    {
+                        path =
+                            canonicalPath,
+                        materials =
+                            materialPaths
+                    }));
+
+            return;
+        }
 
         if (rootObject is not UTexture2D texture)
         {
