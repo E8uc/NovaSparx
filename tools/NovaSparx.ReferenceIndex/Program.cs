@@ -286,8 +286,15 @@ foreach (
 
     if (
         entry.ChunkId._chunkIndex == 0 &&
-        !FIoStoreEntry.IsOptionalPackagePath(
-            canonicalPath))
+        !canonicalPath.Contains(
+            ".o.",
+            StringComparison.OrdinalIgnoreCase) &&
+        !canonicalPath.EndsWith(
+            ".o.uasset",
+            StringComparison.OrdinalIgnoreCase) &&
+        !canonicalPath.EndsWith(
+            ".o.umap",
+            StringComparison.OrdinalIgnoreCase))
     {
         var packageId =
             entry.ChunkId
