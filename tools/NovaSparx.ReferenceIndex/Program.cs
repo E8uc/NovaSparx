@@ -286,45 +286,56 @@ foreach (
     packageLocations[path] =
         tocPath;
 
-    var packageId =
-        entry
-            .ChunkId
-            .AsPackageId()
-            .id
-            .ToString(
-                "x16");
-
+    // Mirror IoStoreReader.PackageIdIndex exactly: optional package segments
+    // (.o package paths or non-zero chunk indices) share the main package ID
+    // and must not become independent reverse-index entries.
     if (
-        packageIdLocations.TryGetValue(
-            packageId,
-            out var existingPackage))
+        entry.ChunkId._chunkIndex ==
+            0 &&
+        !FIoStoreEntry
+            .IsOptionalPackagePath(
+                canonicalPath))
     {
-        if (
-            !existingPackage.Path.Equals(
-                canonicalPath,
-                StringComparison.OrdinalIgnoreCase))
-        {
-            throw new InvalidDataException(
-                $"PackageId {packageId} mapped to both {existingPackage.Path} and {canonicalPath}.");
-        }
+        var packageId =
+            entry
+                .ChunkId
+                .AsPackageId()
+                .id
+                .ToString(
+                    "x16");
 
-        existingPackage
-            .Tocs
-            .Add(
-                tocPath);
-    }
-    else
-    {
-        packageIdLocations[
-            packageId] =
-            (
-                canonicalPath,
-                new SortedSet<string>(
-                    [
-                        tocPath
-                    ],
-                    StringComparer.OrdinalIgnoreCase)
-            );
+        if (
+            packageIdLocations.TryGetValue(
+                packageId,
+                out var existingPackage))
+        {
+            if (
+                !existingPackage.Path.Equals(
+                    canonicalPath,
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidDataException(
+                    $"PackageId {packageId} mapped to both {existingPackage.Path} and {canonicalPath}.");
+            }
+
+            existingPackage
+                .Tocs
+                .Add(
+                    tocPath);
+        }
+        else
+        {
+            packageIdLocations[
+                packageId] =
+                (
+                    canonicalPath,
+                    new SortedSet<string>(
+                        [
+                            tocPath
+                        ],
+                        StringComparer.OrdinalIgnoreCase)
+                );
+        }
     }
 
     canonicalAssetPaths.Add(
