@@ -687,13 +687,8 @@ internal static class BrowserTextureRuntime
             AssetReferenceProbe.Emit(
                 canonicalPath,
                 rootObject.ExportType,
-                JsonSerializer.Serialize(
-                    references,
-                    new JsonSerializerOptions
-                    {
-                        PropertyNamingPolicy =
-                            JsonNamingPolicy.CamelCase
-                    }));
+                SerializePackageReferences(
+                    references));
 
             return;
         }
@@ -868,6 +863,59 @@ internal static class BrowserTextureRuntime
         string Slot,
         string PackageId,
         string PublicExportHash);
+
+    private static string SerializePackageReferences(
+        IReadOnlyList<PackageReference> references)
+    {
+        using var stream =
+            new MemoryStream();
+
+        using (
+            var writer =
+                new Utf8JsonWriter(
+                    stream,
+                    new JsonWriterOptions
+                    {
+                        Indented =
+                            false
+                    }))
+        {
+            writer.WriteStartArray();
+
+            foreach (
+                var reference in
+                references)
+            {
+                writer.WriteStartObject();
+
+                writer.WriteString(
+                    "kind",
+                    reference.Kind);
+
+                writer.WriteString(
+                    "slot",
+                    reference.Slot);
+
+                writer.WriteString(
+                    "packageId",
+                    reference.PackageId);
+
+                writer.WriteString(
+                    "publicExportHash",
+                    reference.PublicExportHash);
+
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndArray();
+
+            writer.Flush();
+        }
+
+        return System.Text.Encoding.UTF8
+            .GetString(
+                stream.ToArray());
+    }
 
     private static List<PackageReference>
         ResolveAssetPackageReferences(
