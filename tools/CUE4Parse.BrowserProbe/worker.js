@@ -449,6 +449,12 @@ try {
                     workerUrl.searchParams
                       .get("aesApi") ||
                     "https://export-service-new.dillyapis.com/v1/aes"
+                  ),
+                "--resolve-references-export-hash=" +
+                  String(
+                    workerUrl.searchParams
+                      .get("exportHash") ||
+                    ""
                   )
               ]
             : test ===
@@ -495,6 +501,12 @@ try {
                     workerUrl.searchParams
                       .get("maxSize") ||
                     "1024"
+                  ),
+                "--resolve-texture-export-hash=" +
+                  String(
+                    workerUrl.searchParams
+                      .get("exportHash") ||
+                    ""
                   )
               ]
             : [];
