@@ -332,7 +332,9 @@ try {
     test ===
       "live-texture-relay" ||
     test ===
-      "resolve-texture-relay"
+      "resolve-texture-relay" ||
+    test ===
+      "resolve-mesh-materials-relay"
   ) {
     restoreFetch =
       installRangeRelayFetch(
@@ -374,8 +376,12 @@ try {
                   ""
                 )
             ]
-          : test ===
-              "resolve-texture-relay"
+          : (
+              test ===
+                "resolve-texture-relay" ||
+              test ===
+                "resolve-mesh-materials-relay"
+            )
             ? [
                 "--resolve-texture-path=" +
                   String(
@@ -418,7 +424,15 @@ try {
                     workerUrl.searchParams
                       .get("maxSize") ||
                     "1024"
-                  )
+                  ),
+                ...(
+                  test ===
+                    "resolve-mesh-materials-relay"
+                    ? [
+                        "--resolve-mesh-materials"
+                      ]
+                    : []
+                )
               ]
             : [];
 
