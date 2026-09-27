@@ -5,6 +5,7 @@ using CUE4Parse.Encryption.Aes;
 using CUE4Parse.FileProvider;
 using CUE4Parse.UE4.Assets;
 using CUE4Parse.UE4.Assets.Exports.Texture;
+using CUE4Parse.UE4.Assets.Exports.StaticMesh;
 using CUE4Parse.UE4.IO;
 using CUE4Parse.UE4.IO.Objects;
 using CUE4Parse.UE4.Readers;
@@ -21,7 +22,7 @@ internal static class BrowserTextureRuntime
     private const int MaxAesBytes = 2 * 1024 * 1024;
     private const int MaxMappingsBytes = 32 * 1024 * 1024;
     private const int MaxMappingsExpandedBytes = 48 * 1024 * 1024;
-    private const int MaxTocBytes = 2 * 1024 * 1024;
+    private const int MaxTocBytes = 8 * 1024 * 1024;
     private const int MaxBlockBytes = 4 * 1024 * 1024;
     private const long MaxSparseBytes = 64L * 1024 * 1024;
     private const int DefaultPreviewSize = 1024;
@@ -30,6 +31,9 @@ internal static class BrowserTextureRuntime
     [DynamicDependency(
         DynamicallyAccessedMemberTypes.PublicParameterlessConstructor,
         typeof(UTexture2D))]
+    [DynamicDependency(
+        DynamicallyAccessedMemberTypes.PublicParameterlessConstructor,
+        typeof(UStaticMesh))]
     public static async Task RunAsync(
         string assetPath,
         string containerToc,
@@ -38,11 +42,28 @@ internal static class BrowserTextureRuntime
         string mappingsApiUrl,
         string aesApiUrl,
         int maxPreviewSize,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string operation = "texture")
     {
         if (!OperatingSystem.IsBrowser())
             throw new PlatformNotSupportedException(
                 "NovaSparx Texture runtime requires browser-wasm.");
+
+        var resolveStaticMeshReferences =
+            operation.Equals(
+                "staticmesh-references",
+                StringComparison.Ordinal);
+
+        if (
+            !resolveStaticMeshReferences &&
+            !operation.Equals(
+                "texture",
+                StringComparison.Ordinal))
+        {
+            throw new ArgumentException(
+                $"Unsupported NovaSparx browser asset operation: {operation}",
+                nameof(operation));
+        }
 
         var cleanPath =
             NormalizeAssetPath(
@@ -63,7 +84,7 @@ internal static class BrowserTextureRuntime
                 StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidDataException(
-                "NovaSparx Texture runtime accepts exact .uasset Texture paths only.");
+                "NovaSparx browser asset runtime accepts exact .uasset package paths only.");
         }
 
         if (string.IsNullOrWhiteSpace(cleanToc) ||
@@ -224,10 +245,21 @@ internal static class BrowserTextureRuntime
                 "global.utoc",
                 cancellationToken);
 
+        using var targetTocStream =
+            targetTocFile
+                .GetStream();
+
+        if (
+            targetTocStream.Length >
+                MaxTocBytes)
+        {
+            throw new InvalidDataException(
+                $"{targetTocFile.FileName} is {targetTocStream.Length} bytes and exceeds the bounded {MaxTocBytes}-byte browser TOC budget.");
+        }
+
         var targetToc =
             await ReadFileAsync(
-                targetTocFile
-                    .GetStream(),
+                targetTocStream,
                 MaxTocBytes,
                 targetTocFile.FileName,
                 cancellationToken);
@@ -484,12 +516,24 @@ internal static class BrowserTextureRuntime
             "Texture2D",
             typeof(UTexture2D));
 
+        ObjectTypeRegistry.RegisterClass(
+            "StaticMesh",
+            typeof(UStaticMesh));
+
         if (Activator.CreateInstance(
                 typeof(UTexture2D))
             is not UTexture2D)
         {
             throw new InvalidOperationException(
                 "Texture2D constructor is unavailable after browser trimming.");
+        }
+
+        if (Activator.CreateInstance(
+                typeof(UStaticMesh))
+            is not UStaticMesh)
+        {
+            throw new InvalidOperationException(
+                "StaticMesh constructor is unavailable after browser trimming.");
         }
 
         CUE4Parse.Globals
@@ -513,6 +557,62 @@ internal static class BrowserTextureRuntime
                     targetEntry)
                 .GetExport(
                     objectName);
+
+        if (resolveStaticMeshReferences)
+        {
+            if (rootObject is not UStaticMesh staticMesh)
+            {
+                throw new InvalidDataException(
+                    $"The exact package root is {rootObject.GetType().Name}, export type {rootObject.ExportType}; expected UStaticMesh.");
+            }
+
+            var materialPaths =
+                staticMesh
+                    .StaticMaterials
+                    .Select(
+                        material =>
+                            material
+                                .MaterialInterface
+                                ?.ResolvedObject
+                                ?.GetPathName())
+                    .Where(
+                        path =>
+                            !string.IsNullOrWhiteSpace(
+                                path))
+                    .Select(
+                        path =>
+                            path!)
+                    .Distinct(
+                        StringComparer.OrdinalIgnoreCase)
+                    .Take(
+                        64)
+                    .ToArray();
+
+            var referenceSparseBytes =
+                sparse.Values
+                    .Sum(
+                        backing =>
+                            backing.StoredBytes);
+
+            if (
+                referenceSparseBytes <= 0 ||
+                referenceSparseBytes >
+                    MaxSparseBytes)
+            {
+                throw new InvalidDataException(
+                    $"The StaticMesh reference working set is outside the browser memory budget: {referenceSparseBytes} bytes.");
+            }
+
+            Console.WriteLine(
+                $"RUNTIME_STATICMESH_REFERENCES_OK|{canonicalPath}|{targetReader.Name}|materials={materialPaths.Length}|sparse={referenceSparseBytes}");
+
+            TexturePackageProbe.ReportReferences(
+                canonicalPath,
+                JsonSerializer.Serialize(
+                    materialPaths));
+
+            return;
+        }
 
         if (rootObject is not UTexture2D texture)
         {

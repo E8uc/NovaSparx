@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { gunzipSync } from 'node:zlib';
 import { chromium } from 'playwright';
 
 const LIVE_MANIFEST_ENDPOINT = 'https://export-service-new.dillyapis.com/v1/manifests';
@@ -23,6 +24,109 @@ const RELAY_ALLOWED_HOSTS = new Set([
   'fortnite-direct.dillycdn.com',
   'stormforge.dillycdn.com'
 ]);
+
+function discoverStaticMeshReferenceCandidates(limit = 12) {
+  const root = path.resolve('web/location-index');
+  assert.ok(fs.existsSync(root), 'StaticMesh reference proof requires web/location-index');
+
+  const best = [];
+
+  const consider = candidate => {
+    best.push(candidate);
+    best.sort((a, b) =>
+      b.score - a.score ||
+      a.path.localeCompare(b.path)
+    );
+    if (best.length > limit) best.length = limit;
+  };
+
+  for (const name of fs.readdirSync(root).sort()) {
+    if (!/^[a-f0-9]{2}\.json\.gz$/i.test(name)) continue;
+
+    const source = gunzipSync(
+      fs.readFileSync(path.join(root, name))
+    ).toString('utf8');
+
+    const document = JSON.parse(source);
+    if (
+      document?.schema !== 'novasparx.asset-locations.v1' ||
+      document?.valueProperty !== 'toc'
+    ) {
+      throw new Error('Invalid asset location shard while selecting StaticMesh proof');
+    }
+
+    for (const [assetPath, toc] of Object.entries(document.items || {})) {
+      const normalized = String(assetPath || '')
+        .replaceAll('\\', '/')
+        .replace(/^\/+/, '');
+
+      if (!/^fortnitegame\/content\/.+\/sm_[^/]+\.uasset$/i.test(normalized)) {
+        continue;
+      }
+
+      if (
+        normalized.toLowerCase().endsWith('.o.uasset')
+      ) {
+        continue;
+      }
+
+      if (
+        typeof toc !== 'string' ||
+        !toc.toLowerCase().endsWith('.utoc') ||
+        toc.toLowerCase().endsWith('.o.utoc') ||
+        toc.includes('..')
+      ) {
+        continue;
+      }
+
+      const lower = normalized.toLowerCase();
+
+      if (
+        /\/(?:test|tests|debug|editor|developers?)\//i.test(lower) ||
+        /(?:_lod\d+|_proxy|_collision|_collider)(?:\.|_)/i.test(lower)
+      ) {
+        continue;
+      }
+
+      let score = 0;
+      if (lower.includes('/props/')) score += 120;
+      if (lower.includes('/weapons/')) score += 100;
+      if (lower.includes('/environment')) score += 80;
+      if (lower.includes('/athena/')) score += 60;
+      if (lower.includes('/items/')) score += 50;
+      if (lower.includes('/gameplay/')) score += 30;
+      if (lower.includes('/br/')) score += 20;
+
+      consider({
+        path: normalized,
+        toc,
+        score,
+        shard: name.slice(0, 2)
+      });
+    }
+  }
+
+  const diversified = [];
+  const seenTocs = new Set();
+
+  for (const candidate of best) {
+    const tocKey =
+      candidate.toc.toLowerCase();
+
+    if (seenTocs.has(tocKey)) {
+      continue;
+    }
+
+    seenTocs.add(tocKey);
+    diversified.push(candidate);
+
+    if (diversified.length >= limit) {
+      break;
+    }
+  }
+
+  return diversified;
+}
 
 async function fetchBounded(url, maxBytes, label) {
   const response = await fetch(url, {
@@ -1281,6 +1385,356 @@ try {
         network:
           genericRelayNetwork
       })
+    );
+  }
+
+  if (process.env.REQUIRE_STATICMESH_REFERENCES === '1') {
+    const candidates =
+      discoverStaticMeshReferenceCandidates(
+        12
+      );
+
+    assert.ok(
+      candidates.length > 0,
+      'No Fortnite StaticMesh candidates were found in the shipped location index'
+    );
+
+    const live =
+      await (
+        liveManifestPromise ||=
+          resolveRawManifest(
+            LIVE_MANIFEST_ENDPOINT
+          )
+      );
+
+    const relayBeforeReferences = {
+      requests:
+        relayRequests,
+      bytes:
+        relayBytes
+    };
+
+    const failures = [];
+    let proven = null;
+
+    for (const candidate of candidates.slice(0, 3)) {
+      try {
+        const referenceResult =
+          await page.evaluate(
+            async ({
+              assetPath,
+              containerToc,
+              manifestUrl,
+              chunkBase
+            }) => {
+              return await new Promise(
+                (resolve, reject) => {
+                  const params =
+                    new URLSearchParams({
+                      test:
+                        'resolve-staticmesh-references-relay',
+                      path:
+                        assetPath,
+                      toc:
+                        containerToc,
+                      manifest:
+                        manifestUrl,
+                      chunkBase,
+                      mappingsApi:
+                        'https://api.fortniteapi.com/v1/mappings',
+                      aesApi:
+                        'https://export-service-new.dillyapis.com/v1/aes',
+                      relay:
+                        '/edge/range'
+                    });
+
+                  const worker =
+                    new Worker(
+                      '/worker.js?' +
+                        params.toString(),
+                      {
+                        type:
+                          'module'
+                      }
+                    );
+
+                  let referencesResult =
+                    null;
+
+                  const timeout =
+                    setTimeout(
+                      () => {
+                        worker
+                          .terminate();
+
+                        reject(
+                          new Error(
+                            'StaticMesh reference worker timed out'
+                          )
+                        );
+                      },
+                      180000
+                    );
+
+                  const fail =
+                    error => {
+                      clearTimeout(
+                        timeout
+                      );
+
+                      worker
+                        .terminate();
+
+                      reject(
+                        error instanceof
+                          Error
+                          ? error
+                          : new Error(
+                              String(
+                                error
+                              )
+                            )
+                      );
+                    };
+
+                  worker.onerror =
+                    event => {
+                      fail(
+                        new Error(
+                          event.message ||
+                          'StaticMesh reference worker failed'
+                        )
+                      );
+                    };
+
+                  worker.onmessage =
+                    event => {
+                      const message =
+                        event.data ||
+                        {};
+
+                      if (
+                        message.type ===
+                        'error'
+                      ) {
+                        fail(
+                          new Error(
+                            message.error ||
+                            'StaticMesh reference worker failed'
+                          )
+                        );
+
+                        return;
+                      }
+
+                      if (
+                        message.type ===
+                        'references'
+                      ) {
+                        if (
+                          !Array.isArray(
+                            message.references
+                          ) ||
+                          message.references.length >
+                            64 ||
+                          message.references.some(
+                            value =>
+                              typeof value !==
+                                'string' ||
+                              !value.trim()
+                          )
+                        ) {
+                          fail(
+                            new Error(
+                              'StaticMesh reference worker returned an invalid reference payload'
+                            )
+                          );
+
+                          return;
+                        }
+
+                        referencesResult = {
+                          path:
+                            String(
+                              message.path ||
+                              ''
+                            ),
+                          references:
+                            message.references
+                        };
+
+                        return;
+                      }
+
+                      if (
+                        message.type ===
+                        'done'
+                      ) {
+                        if (
+                          Number(
+                            message.exitCode
+                          ) !==
+                          0
+                        ) {
+                          fail(
+                            new Error(
+                              'StaticMesh reference worker exited with ' +
+                              message.exitCode
+                            )
+                          );
+
+                          return;
+                        }
+
+                        if (
+                          !referencesResult
+                        ) {
+                          fail(
+                            new Error(
+                              'StaticMesh reference worker completed without a reference payload'
+                            )
+                          );
+
+                          return;
+                        }
+
+                        clearTimeout(
+                          timeout
+                        );
+
+                        worker
+                          .terminate();
+
+                        resolve(
+                          referencesResult
+                        );
+                      }
+                    };
+                }
+              );
+            },
+            {
+              assetPath:
+                candidate.path,
+              containerToc:
+                candidate.toc,
+              manifestUrl:
+                live.source,
+              chunkBase:
+                LIVE_CHUNK_BASE
+                  .toString()
+            }
+          );
+
+        if (
+          referenceResult.references
+            .length >
+          0
+        ) {
+          proven = {
+            candidate,
+            ...referenceResult
+          };
+
+          break;
+        }
+
+        failures.push({
+          path:
+            candidate.path,
+          reason:
+            'no-material-references'
+        });
+      } catch (
+        error
+      ) {
+        failures.push({
+          path:
+            candidate.path,
+          reason:
+            String(
+              error?.message ||
+              error
+            )
+        });
+      }
+    }
+
+    assert.ok(
+      proven,
+      'No bounded StaticMesh candidate produced typed Material references: ' +
+        JSON.stringify(
+          failures
+        )
+    );
+
+    assert.equal(
+      proven.path
+        .toLowerCase(),
+      proven.candidate.path
+        .toLowerCase(),
+      'StaticMesh reference worker returned a different root path'
+    );
+
+    assert.equal(
+      new Set(
+        proven.references.map(
+          value =>
+            value.toLowerCase()
+        )
+      ).size,
+      proven.references.length,
+      'StaticMesh reference worker returned duplicate Material paths'
+    );
+
+    assert.ok(
+      proven.references.every(
+        value =>
+          value.startsWith('/')
+      ),
+      'StaticMesh reference worker returned a non-package Material path'
+    );
+
+    const referenceNetwork = {
+      requests:
+        relayRequests -
+        relayBeforeReferences
+          .requests,
+      bytes:
+        relayBytes -
+        relayBeforeReferences
+          .bytes
+    };
+
+    assert.ok(
+      referenceNetwork.requests >
+        0,
+      'StaticMesh reference runtime never used the bounded range relay'
+    );
+
+    assert.ok(
+      referenceNetwork.bytes >
+        0,
+      'StaticMesh reference runtime transferred no relay bytes'
+    );
+
+    result.staticMeshReferencesProven =
+      true;
+
+    result.staticMeshReferenceProof = {
+      ...proven,
+      network:
+        referenceNetwork,
+      failedCandidates:
+        failures
+    };
+
+    console.log(
+      'STATICMESH_REFERENCE_WORKER_PROVEN',
+      JSON.stringify(
+        result
+          .staticMeshReferenceProof
+      )
     );
   }
 
