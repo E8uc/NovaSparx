@@ -53,6 +53,9 @@ internal static class BrowserTextureRuntime
             referencesOnly: false,
             cancellationToken);
 
+    [DynamicDependency(
+        DynamicallyAccessedMemberTypes.PublicParameterlessConstructor,
+        typeof(UStaticMesh))]
     public static Task RunReferencesAsync(
         string assetPath,
         string containerToc,
