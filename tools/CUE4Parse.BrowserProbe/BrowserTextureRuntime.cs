@@ -910,6 +910,7 @@ internal static class BrowserTextureRuntime
         if (
             packageImport
                 .ImportedPackageIndex >=
+            (uint)
             importedPackages
                 .Length)
         {
