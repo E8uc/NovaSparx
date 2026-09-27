@@ -106,7 +106,26 @@ function discoverStaticMeshReferenceCandidates(limit = 12) {
     }
   }
 
-  return best;
+  const diversified = [];
+  const seenTocs = new Set();
+
+  for (const candidate of best) {
+    const tocKey =
+      candidate.toc.toLowerCase();
+
+    if (seenTocs.has(tocKey)) {
+      continue;
+    }
+
+    seenTocs.add(tocKey);
+    diversified.push(candidate);
+
+    if (diversified.length >= limit) {
+      break;
+    }
+  }
+
+  return diversified;
 }
 
 async function fetchBounded(url, maxBytes, label) {
