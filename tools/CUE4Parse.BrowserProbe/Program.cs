@@ -117,7 +117,9 @@ if (texturePathArgument is not null)
         mappingsApiUrl,
         aesApiUrl,
         maxPreviewSize,
-        timeout.Token);
+        timeout.Token,
+        args.Contains(
+            "--resolve-mesh-materials"));
 
     return 0;
 }
