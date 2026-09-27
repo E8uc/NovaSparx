@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using CUE4Parse.FileProvider;
 using CUE4Parse.UE4.Assets.Exports.Texture;
+using CUE4Parse.UE4.Assets.Exports.StaticMesh;
 using CUE4Parse.UE4.IO;
 using CUE4Parse.UE4.IO.Objects;
 using CUE4Parse.UE4.Readers;
@@ -129,13 +130,66 @@ foreach (var file in provider.Files.Values.Where(f => f.Path.EndsWith(".uasset",
     }
 }
 if (selected.Count != targetNames.Count) throw new InvalidDataException("Every exact Texture2D target must be captured; no substitute assets allowed. See per-path failures");
+
+object? meshReference = null;
+var meshAttempts = 0;
+foreach (var file in provider.Files.Values
+    .OfType<FIoStoreEntry>()
+    .Where(file =>
+        file.IsPackageData &&
+        file.Path.EndsWith(".uasset", StringComparison.OrdinalIgnoreCase) &&
+        Path.GetFileNameWithoutExtension(file.Path).StartsWith("SM_", StringComparison.OrdinalIgnoreCase) &&
+        file.IoStoreReader.Name.Contains("pakchunk1002", StringComparison.OrdinalIgnoreCase))
+    .OrderBy(file => file.Path))
+{
+    timeout.Token.ThrowIfCancellationRequested();
+    if (++meshAttempts > 48) break;
+
+    try
+    {
+        var objectName = Path.GetFileNameWithoutExtension(file.Path);
+        if (provider.LoadPackage(file).GetExport(objectName) is not UStaticMesh mesh) continue;
+
+        var materials = mesh.StaticMaterials
+            .Select(material => material.MaterialInterface?.ResolvedObject?.GetPathName())
+            .Where(path => !string.IsNullOrWhiteSpace(path))
+            .Select(path => path!)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+        if (materials.Length < 1) continue;
+
+        meshReference = new
+        {
+            path = file.Path,
+            rootClass = mesh.GetType().Name,
+            objectName = mesh.Name,
+            containerToc = file.IoStoreReader.Name,
+            containerPath = file.IoStoreReader.Path.Replace('\\', '/'),
+            chunkId = file.ChunkId.ToString(),
+            materials
+        };
+
+        Console.WriteLine(
+            $"REAL_STATICMESH_MATERIAL_REFERENCE path={file.Path} container={file.IoStoreReader.Name} chunk={file.ChunkId} materials={JsonSerializer.Serialize(materials)}");
+        break;
+    }
+    catch (Exception error)
+    {
+        Console.WriteLine($"STATICMESH_REFERENCE_FAILURE {file.Path}: {error.GetBaseException().Message}");
+    }
+}
+
+if (meshReference is null)
+    throw new InvalidDataException($"No bounded StaticMesh material reference found after {meshAttempts} candidates");
+
 var publicAesKeys = keys.Select(pair => new
 {
     guid = pair.Key.ToString(),
     keyHex = Convert.ToHexString(pair.Value.Key)
 }).ToArray();
 var output = new { build, databaseBuildEquivalence = "unverified", source = "Live BuildPatch bytes parsed by desktop CUE4Parse",
-    parserGame = "GAME_UE6_0", publicAesKeys, selected, failures,
+    parserGame = "GAME_UE6_0", publicAesKeys, selected, meshReference, failures,
     globalTocBase64 = Convert.ToBase64String(tocs["global.utoc"]),
     scriptObjectsBase64 = Convert.ToBase64String(scripts), scriptObjectsSha256 = Hash(scripts),
     mappingsBase64 = Convert.ToBase64String(mappingBytes), mappingsSha256 = Hash(mappingBytes),
