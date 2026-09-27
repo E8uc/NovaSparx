@@ -25,7 +25,8 @@ internal static class BrowserTextureRuntime
     private const int MaxAesBytes = 2 * 1024 * 1024;
     private const int MaxMappingsBytes = 32 * 1024 * 1024;
     private const int MaxMappingsExpandedBytes = 48 * 1024 * 1024;
-    private const int MaxTocBytes = 16 * 1024 * 1024;
+    private const int MaxGlobalTocBytes = 2 * 1024 * 1024;
+    private const int MaxTargetTocBytes = 64 * 1024 * 1024;
     private const int MaxBlockBytes = 4 * 1024 * 1024;
     private const long MaxSparseBytes = 64L * 1024 * 1024;
     private const int DefaultPreviewSize = 1024;
@@ -283,11 +284,32 @@ internal static class BrowserTextureRuntime
                 manifest,
                 cleanToc);
 
+        if (
+            globalTocFile.FileSize <= 0 ||
+            globalTocFile.FileSize >
+                MaxGlobalTocBytes)
+        {
+            throw new InvalidDataException(
+                $"global.utoc size {globalTocFile.FileSize} is outside the browser TOC budget.");
+        }
+
+        if (
+            targetTocFile.FileSize <= 0 ||
+            targetTocFile.FileSize >
+                MaxTargetTocBytes)
+        {
+            throw new InvalidDataException(
+                $"{targetTocFile.FileName} size {targetTocFile.FileSize} is outside the browser target-TOC budget.");
+        }
+
+        Console.WriteLine(
+            $"RUNTIME_TOC_BUDGET|global={globalTocFile.FileSize}|target={targetTocFile.FileSize}|targetMax={MaxTargetTocBytes}");
+
         var globalToc =
             await ReadFileAsync(
                 globalTocFile
                     .GetStream(),
-                MaxTocBytes,
+                MaxGlobalTocBytes,
                 "global.utoc",
                 cancellationToken);
 
@@ -295,7 +317,7 @@ internal static class BrowserTextureRuntime
             await ReadFileAsync(
                 targetTocFile
                     .GetStream(),
-                MaxTocBytes,
+                MaxTargetTocBytes,
                 targetTocFile.FileName,
                 cancellationToken);
 
