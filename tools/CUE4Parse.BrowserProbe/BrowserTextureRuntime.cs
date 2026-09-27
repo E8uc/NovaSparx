@@ -4,7 +4,10 @@ using System.Text.Json;
 using CUE4Parse.Encryption.Aes;
 using CUE4Parse.FileProvider;
 using CUE4Parse.UE4.Assets;
+using CUE4Parse.UE4.Assets.Exports.Material;
+using CUE4Parse.UE4.Assets.Exports.StaticMesh;
 using CUE4Parse.UE4.Assets.Exports.Texture;
+using CUE4Parse.UE4.Objects.UObject;
 using CUE4Parse.UE4.IO;
 using CUE4Parse.UE4.IO.Objects;
 using CUE4Parse.UE4.Readers;
@@ -30,6 +33,18 @@ internal static class BrowserTextureRuntime
     [DynamicDependency(
         DynamicallyAccessedMemberTypes.PublicParameterlessConstructor,
         typeof(UTexture2D))]
+    [DynamicDependency(
+        DynamicallyAccessedMemberTypes.PublicParameterlessConstructor,
+        typeof(UStaticMesh))]
+    [DynamicDependency(
+        DynamicallyAccessedMemberTypes.PublicParameterlessConstructor,
+        typeof(UMaterial))]
+    [DynamicDependency(
+        DynamicallyAccessedMemberTypes.PublicParameterlessConstructor,
+        typeof(UMaterialInstance))]
+    [DynamicDependency(
+        DynamicallyAccessedMemberTypes.PublicParameterlessConstructor,
+        typeof(UMaterialInstanceConstant))]
     public static async Task RunAsync(
         string assetPath,
         string containerToc,
@@ -38,7 +53,8 @@ internal static class BrowserTextureRuntime
         string mappingsApiUrl,
         string aesApiUrl,
         int maxPreviewSize,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool resolveReferences = false)
     {
         if (!OperatingSystem.IsBrowser())
             throw new PlatformNotSupportedException(
@@ -63,7 +79,7 @@ internal static class BrowserTextureRuntime
                 StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidDataException(
-                "NovaSparx Texture runtime accepts exact .uasset Texture paths only.");
+                "NovaSparx browser asset runtime accepts exact .uasset paths only.");
         }
 
         if (string.IsNullOrWhiteSpace(cleanToc) ||
@@ -484,12 +500,37 @@ internal static class BrowserTextureRuntime
             "Texture2D",
             typeof(UTexture2D));
 
+        ObjectTypeRegistry.RegisterClass(
+            "StaticMesh",
+            typeof(UStaticMesh));
+
+        ObjectTypeRegistry.RegisterClass(
+            "Material",
+            typeof(UMaterial));
+
+        ObjectTypeRegistry.RegisterClass(
+            "MaterialInstance",
+            typeof(UMaterialInstance));
+
+        ObjectTypeRegistry.RegisterClass(
+            "MaterialInstanceConstant",
+            typeof(UMaterialInstanceConstant));
+
         if (Activator.CreateInstance(
                 typeof(UTexture2D))
-            is not UTexture2D)
+            is not UTexture2D ||
+            Activator.CreateInstance(
+                typeof(UStaticMesh))
+            is not UStaticMesh ||
+            Activator.CreateInstance(
+                typeof(UMaterial))
+            is not UMaterial ||
+            Activator.CreateInstance(
+                typeof(UMaterialInstanceConstant))
+            is not UMaterialInstanceConstant)
         {
             throw new InvalidOperationException(
-                "Texture2D constructor is unavailable after browser trimming.");
+                "A Layer 8 asset constructor is unavailable after browser trimming.");
         }
 
         CUE4Parse.Globals
@@ -507,12 +548,46 @@ internal static class BrowserTextureRuntime
             Path.GetFileNameWithoutExtension(
                 canonicalPath);
 
-        var rootObject =
+        var targetPackage =
             provider
                 .LoadPackage(
-                    targetEntry)
+                    targetEntry);
+
+        var rootObject =
+            targetPackage
                 .GetExport(
                     objectName);
+
+        if (resolveReferences)
+        {
+            if (
+                targetPackage is not
+                    IoPackage ioPackage)
+            {
+                throw new InvalidDataException(
+                    "Layer 8 reference resolution requires an IoStore package.");
+            }
+
+            var references =
+                ResolveTypedReferences(
+                    rootObject,
+                    ioPackage,
+                    targetEntry);
+
+            var referenceJson =
+                JsonSerializer.Serialize(
+                    references);
+
+            Console.WriteLine(
+                $"RUNTIME_REFERENCES_BROWSER_OK|{canonicalPath}|{rootObject.ExportType}|count={references.Count}");
+
+            TexturePackageProbe
+                .ReportReferences(
+                    referenceJson,
+                    canonicalPath);
+
+            return;
+        }
 
         if (rootObject is not UTexture2D texture)
         {
@@ -600,6 +675,260 @@ internal static class BrowserTextureRuntime
                 rgba),
             canonicalPath);
     }
+
+    private static List<BrowserAssetReference>
+        ResolveTypedReferences(
+            CUE4Parse.UE4.Assets.Exports.UObject rootObject,
+            IoPackage package,
+            FIoStoreEntry ownerEntry)
+    {
+        var references =
+            new List<BrowserAssetReference>();
+
+        void Add(
+            string kind,
+            FPackageIndex? reference,
+            string label)
+        {
+            if (
+                reference is null ||
+                reference.IsNull)
+            {
+                return;
+            }
+
+            var packageId =
+                ResolvePackageId(
+                    reference,
+                    package,
+                    ownerEntry);
+
+            if (
+                string.IsNullOrWhiteSpace(
+                    packageId))
+            {
+                return;
+            }
+
+            if (
+                references.Any(
+                    item =>
+                        item.Kind.Equals(
+                            kind,
+                            StringComparison.OrdinalIgnoreCase) &&
+                        item.PackageId.Equals(
+                            packageId,
+                            StringComparison.OrdinalIgnoreCase)))
+            {
+                return;
+            }
+
+            references.Add(
+                new BrowserAssetReference(
+                    kind,
+                    packageId,
+                    label));
+        }
+
+        switch (rootObject)
+        {
+            case UStaticMesh mesh:
+            {
+                for (
+                    var index = 0;
+                    index <
+                        mesh.StaticMaterials
+                            .Length;
+                    index++)
+                {
+                    Add(
+                        "material",
+                        mesh.StaticMaterials[
+                            index]
+                            .MaterialInterface,
+                        $"material[{index}]");
+                }
+
+                break;
+            }
+
+            case UMaterialInstanceConstant instance:
+            {
+                for (
+                    var index = 0;
+                    index <
+                        instance.TextureParameterValues
+                            .Length;
+                    index++)
+                {
+                    var parameter =
+                        instance
+                            .TextureParameterValues[
+                                index];
+
+                    Add(
+                        "texture",
+                        parameter.ParameterValue,
+                        string.IsNullOrWhiteSpace(
+                            parameter.Name)
+                            ? $"texture[{index}]"
+                            : parameter.Name);
+                }
+
+                Add(
+                    "parent-material",
+                    instance.Parent,
+                    "parent");
+
+                break;
+            }
+
+            case UMaterialInstance instance:
+            {
+                Add(
+                    "parent-material",
+                    instance.Parent,
+                    "parent");
+
+                break;
+            }
+
+            case UMaterial material:
+            {
+                for (
+                    var index = 0;
+                    index <
+                        material.ReferencedTextures
+                            .Count;
+                    index++)
+                {
+                    Add(
+                        "texture",
+                        material.ReferencedTextures[
+                            index],
+                        $"texture[{index}]");
+                }
+
+                break;
+            }
+        }
+
+        return references;
+    }
+
+    private static string?
+        ResolvePackageId(
+            FPackageIndex reference,
+            IoPackage package,
+            FIoStoreEntry ownerEntry)
+    {
+        if (
+            reference.IsNull)
+        {
+            return null;
+        }
+
+        if (
+            reference.IsExport)
+        {
+            return ownerEntry
+                .ChunkId
+                .AsPackageId()
+                .Id
+                .ToString(
+                    "x16");
+        }
+
+        if (
+            !reference.IsImport)
+        {
+            return null;
+        }
+
+        var importIndex =
+            -reference.Index -
+            1;
+
+        if (
+            importIndex < 0 ||
+            importIndex >=
+                package.ImportMap
+                    .Length)
+        {
+            return null;
+        }
+
+        var objectIndex =
+            package.ImportMap[
+                importIndex];
+
+        if (
+            !objectIndex
+                .IsPackageImport)
+        {
+            return null;
+        }
+
+        var header =
+            ownerEntry
+                .IoStoreReader
+                .ContainerHeader;
+
+        if (header is null)
+        {
+            return null;
+        }
+
+        var ownerPackageId =
+            ownerEntry
+                .ChunkId
+                .AsPackageId();
+
+        var storeEntryIndex =
+            Array.IndexOf(
+                header.PackageIds,
+                ownerPackageId);
+
+        if (
+            storeEntryIndex < 0 ||
+            storeEntryIndex >=
+                header.StoreEntries
+                    .Length)
+        {
+            return null;
+        }
+
+        var packageImport =
+            objectIndex
+                .AsPackageImportRef;
+
+        var importedPackages =
+            header.StoreEntries[
+                storeEntryIndex]
+                .ImportedPackages;
+
+        if (
+            packageImport
+                .ImportedPackageIndex >=
+            importedPackages
+                .Length)
+        {
+            return null;
+        }
+
+        return importedPackages[
+                packageImport
+                    .ImportedPackageIndex]
+            .Id
+            .ToString(
+                "x16");
+    }
+
+    private sealed record
+        BrowserAssetReference(
+            string Kind,
+            string PackageId,
+            string Label);
 
     private static int SelectPreviewMip(
         UTexture2D texture,
