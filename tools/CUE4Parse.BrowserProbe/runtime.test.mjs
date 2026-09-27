@@ -1495,7 +1495,7 @@ try {
         relayBytes
     };
 
-    const meshExitCode =
+    const meshWorkerResult =
       await page.evaluate(
         async ({
           assetPath,
@@ -1577,6 +1577,9 @@ try {
                   );
                 };
 
+              let materialProof =
+                null;
+
               worker.onmessage =
                 event => {
                   const message =
@@ -1598,6 +1601,15 @@ try {
 
                   if (
                     message.type ===
+                      'mesh-materials'
+                  ) {
+                    materialProof =
+                      message;
+                    return;
+                  }
+
+                  if (
+                    message.type ===
                       'done'
                   ) {
                     clearTimeout(
@@ -1606,9 +1618,11 @@ try {
 
                     worker.terminate();
 
-                    resolve(
-                      message.exitCode
-                    );
+                    resolve({
+                      exitCode:
+                        message.exitCode,
+                      materialProof
+                    });
                   }
                 };
             }
@@ -1628,56 +1642,19 @@ try {
       );
 
     assert.equal(
-      meshExitCode,
+      meshWorkerResult.exitCode,
       0,
       'StaticMesh material Worker must exit successfully'
     );
 
-    const deadline =
-      Date.now() +
-      3000;
-
-    while (
-      !logs.some(
-        line =>
-          line.startsWith(
-            'NOVASPARX_MESH_MATERIALS|'
-          )
-      ) &&
-      Date.now() <
-        deadline
-    ) {
-      await new Promise(
-        resolve =>
-          setTimeout(
-            resolve,
-            50
-          )
-      );
-    }
-
-    const materialLine =
-      logs
-        .filter(
-          line =>
-            line.startsWith(
-              'NOVASPARX_MESH_MATERIALS|'
-            )
-        )
-        .at(-1);
+    const materialProof =
+      meshWorkerResult
+        .materialProof;
 
     assert.ok(
-      materialLine,
+      materialProof,
       'StaticMesh WASM emitted no typed MaterialInterface evidence'
     );
-
-    const materialProof =
-      JSON.parse(
-        materialLine.slice(
-          'NOVASPARX_MESH_MATERIALS|'
-            .length
-        )
-      );
 
     assert.equal(
       materialProof.path
