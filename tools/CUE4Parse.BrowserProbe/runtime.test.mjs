@@ -1285,8 +1285,36 @@ try {
   }
 
   if (process.env.REQUIRE_MESH_MATERIALS === '1') {
+    const fixturePath =
+      path.resolve(
+        'tools/CUE4Parse.BrowserProbe/texture-fixture.json'
+      );
+
+    const fixtureDocument =
+      JSON.parse(
+        fs.readFileSync(
+          fixturePath,
+          'utf8'
+        )
+      );
+
+    const meshReference =
+      fixtureDocument
+        .meshReference;
+
+    assert.ok(
+      meshReference?.path &&
+      meshReference?.containerToc &&
+      Array.isArray(
+        meshReference.materials
+      ) &&
+      meshReference.materials.length >
+        0,
+      'Desktop CUE4Parse produced no StaticMesh material reference'
+    );
+
     const meshPath =
-      'Engine/Content/EditorMeshes/Camera/SM_CineCam.uasset';
+      meshReference.path;
 
     const live =
       await (
@@ -1480,6 +1508,18 @@ try {
         },
         meshPath
       );
+
+    assert.equal(
+      meshLocation.toc
+        .split('/')
+        .pop()
+        .toLowerCase(),
+      meshReference.containerToc
+        .split('/')
+        .pop()
+        .toLowerCase(),
+      'Location index selected a different StaticMesh container from desktop CUE4Parse'
+    );
 
     console.log(
       'LOCATION_INDEX_STATICMESH_RESOLVED',
