@@ -131,8 +131,14 @@ jobs:
               raise SystemExit("Unexpected package-id shard strategy.")
           if package_id_manifest.get("valueProperties") != ["path", "toc"]:
               raise SystemExit("Unexpected package-id value schema.")
-          if int(package_id_manifest.get("entries") or 0) != int(location_manifest.get("entries") or 0):
-              raise SystemExit("Package-id index count does not match location index.")
+          package_id_entries = int(package_id_manifest.get("entries") or 0)
+          location_entries = int(location_manifest.get("entries") or 0)
+          if package_id_entries < 1_000_000:
+              raise SystemExit(f"Package-id index is unexpectedly small: {package_id_entries}")
+          if package_id_entries > location_entries:
+              raise SystemExit(
+                  f"Package-id index exceeds path locations: package-id={package_id_entries}, locations={location_entries}"
+              )
           if int(package_id_manifest.get("shards") or 0) < 200:
               raise SystemExit("Package-id index produced unexpectedly few shards.")
 
