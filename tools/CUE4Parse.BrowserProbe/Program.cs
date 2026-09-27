@@ -16,6 +16,92 @@ if (!OperatingSystem.IsBrowser())
     return 2;
 }
 
+var staticMeshReferencesArgument = args.FirstOrDefault(
+    argument => argument.StartsWith(
+        "--resolve-staticmesh-references-path=",
+        StringComparison.Ordinal));
+
+if (staticMeshReferencesArgument is not null)
+{
+    static string RequiredReferenceArgument(
+        string[] arguments,
+        string prefix)
+    {
+        var value =
+            arguments.FirstOrDefault(
+                argument =>
+                    argument.StartsWith(
+                        prefix,
+                        StringComparison.Ordinal));
+
+        if (value is null)
+        {
+            throw new ArgumentException(
+                $"Missing required browser StaticMesh reference argument: {prefix}");
+        }
+
+        var result =
+            value[
+                prefix.Length..];
+
+        if (string.IsNullOrWhiteSpace(
+                result))
+        {
+            throw new ArgumentException(
+                $"Browser StaticMesh reference argument is empty: {prefix}");
+        }
+
+        return result;
+    }
+
+    var assetPath =
+        staticMeshReferencesArgument[
+            "--resolve-staticmesh-references-path=".Length..];
+
+    var containerToc =
+        RequiredReferenceArgument(
+            args,
+            "--resolve-staticmesh-references-toc=");
+
+    var manifestUrl =
+        RequiredReferenceArgument(
+            args,
+            "--resolve-staticmesh-references-manifest-url=");
+
+    var chunkBaseUrl =
+        RequiredReferenceArgument(
+            args,
+            "--resolve-staticmesh-references-chunk-base=");
+
+    var mappingsApiUrl =
+        RequiredReferenceArgument(
+            args,
+            "--resolve-staticmesh-references-mappings-api=");
+
+    var aesApiUrl =
+        RequiredReferenceArgument(
+            args,
+            "--resolve-staticmesh-references-aes-api=");
+
+    using var timeout =
+        new CancellationTokenSource(
+            TimeSpan.FromSeconds(
+                300));
+
+    await BrowserTextureRuntime.RunAsync(
+        assetPath,
+        containerToc,
+        manifestUrl,
+        chunkBaseUrl,
+        mappingsApiUrl,
+        aesApiUrl,
+        1024,
+        timeout.Token,
+        "staticmesh-references");
+
+    return 0;
+}
+
 var texturePathArgument = args.FirstOrDefault(
     argument => argument.StartsWith(
         "--resolve-texture-path=",
