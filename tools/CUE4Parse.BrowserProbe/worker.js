@@ -281,6 +281,49 @@ try {
     await dotnet.withDiagnosticTracing(false).create();
 
   setModuleImports("texture-view", {
+    references(path, encoded) {
+      if (
+        typeof encoded !== "string" ||
+        encoded.length >
+          64 * 1024
+      ) {
+        throw new Error(
+          "Reference payload exceeded the browser budget"
+        );
+      }
+
+      const references =
+        JSON.parse(
+          encoded
+        );
+
+      if (
+        !Array.isArray(
+          references
+        ) ||
+        references.length >
+          64 ||
+        references.some(
+          value =>
+            typeof value !==
+              "string" ||
+            value.length >
+              1024
+        )
+      ) {
+        throw new Error(
+          "Reference payload is invalid"
+        );
+      }
+
+      postMessage({
+        type:
+          "references",
+        path,
+        references
+      });
+    },
+
     render(width, height, encoded, path) {
       if (
         !Number.isInteger(width) ||
@@ -332,7 +375,9 @@ try {
     test ===
       "live-texture-relay" ||
     test ===
-      "resolve-texture-relay"
+      "resolve-texture-relay" ||
+    test ===
+      "resolve-staticmesh-references-relay"
   ) {
     restoreFetch =
       installRangeRelayFetch(
@@ -375,8 +420,48 @@ try {
                 )
             ]
           : test ===
-              "resolve-texture-relay"
+              "resolve-staticmesh-references-relay"
             ? [
+                "--resolve-staticmesh-references-path=" +
+                  String(
+                    workerUrl.searchParams
+                      .get("path") ||
+                    ""
+                  ),
+                "--resolve-staticmesh-references-toc=" +
+                  String(
+                    workerUrl.searchParams
+                      .get("toc") ||
+                    ""
+                  ),
+                "--resolve-staticmesh-references-manifest-url=" +
+                  String(
+                    workerUrl.searchParams
+                      .get("manifest") ||
+                    ""
+                  ),
+                "--resolve-staticmesh-references-chunk-base=" +
+                  String(
+                    workerUrl.searchParams
+                      .get("chunkBase") ||
+                    ""
+                  ),
+                "--resolve-staticmesh-references-mappings-api=" +
+                  String(
+                    workerUrl.searchParams
+                      .get("mappingsApi") ||
+                    "https://api.fortniteapi.com/v1/mappings"
+                  ),
+                "--resolve-staticmesh-references-aes-api=" +
+                  String(
+                    workerUrl.searchParams
+                      .get("aesApi") ||
+                    "https://export-service-new.dillyapis.com/v1/aes"
+                  )
+              ]
+            : test ===
+                "resolve-texture-relay"
+              ? [
                 "--resolve-texture-path=" +
                   String(
                     workerUrl.searchParams
