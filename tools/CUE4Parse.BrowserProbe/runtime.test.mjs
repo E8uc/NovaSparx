@@ -65,8 +65,15 @@ function discoverStaticMeshReferenceCandidates(limit = 12) {
       }
 
       if (
+        normalized.toLowerCase().endsWith('.o.uasset')
+      ) {
+        continue;
+      }
+
+      if (
         typeof toc !== 'string' ||
         !toc.toLowerCase().endsWith('.utoc') ||
+        toc.toLowerCase().endsWith('.o.utoc') ||
         toc.includes('..')
       ) {
         continue;
