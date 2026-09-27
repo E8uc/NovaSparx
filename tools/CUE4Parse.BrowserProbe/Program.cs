@@ -16,6 +16,91 @@ if (!OperatingSystem.IsBrowser())
     return 2;
 }
 
+var referencePathArgument = args.FirstOrDefault(
+    argument => argument.StartsWith(
+        "--resolve-references-path=",
+        StringComparison.Ordinal));
+
+if (referencePathArgument is not null)
+{
+    static string RequiredReferenceArgument(
+        string[] arguments,
+        string prefix)
+    {
+        var value =
+            arguments.FirstOrDefault(
+                argument =>
+                    argument.StartsWith(
+                        prefix,
+                        StringComparison.Ordinal));
+
+        if (value is null)
+        {
+            throw new ArgumentException(
+                $"Missing required browser reference runtime argument: {prefix}");
+        }
+
+        var result =
+            value[
+                prefix.Length..];
+
+        if (string.IsNullOrWhiteSpace(
+                result))
+        {
+            throw new ArgumentException(
+                $"Browser reference runtime argument is empty: {prefix}");
+        }
+
+        return result;
+    }
+
+    var assetPath =
+        referencePathArgument[
+            "--resolve-references-path=".Length..];
+
+    var containerToc =
+        RequiredReferenceArgument(
+            args,
+            "--resolve-references-toc=");
+
+    var manifestUrl =
+        RequiredReferenceArgument(
+            args,
+            "--resolve-references-manifest-url=");
+
+    var chunkBaseUrl =
+        RequiredReferenceArgument(
+            args,
+            "--resolve-references-chunk-base=");
+
+    var mappingsApiUrl =
+        RequiredReferenceArgument(
+            args,
+            "--resolve-references-mappings-api=");
+
+    var aesApiUrl =
+        RequiredReferenceArgument(
+            args,
+            "--resolve-references-aes-api=");
+
+    using var timeout =
+        new CancellationTokenSource(
+            TimeSpan.FromSeconds(
+                300));
+
+    await BrowserTextureRuntime
+        .RunReferencesAsync(
+            assetPath,
+            containerToc,
+            manifestUrl,
+            chunkBaseUrl,
+            mappingsApiUrl,
+            aesApiUrl,
+            timeout.Token);
+
+    return 0;
+}
+
 var texturePathArgument = args.FirstOrDefault(
     argument => argument.StartsWith(
         "--resolve-texture-path=",
