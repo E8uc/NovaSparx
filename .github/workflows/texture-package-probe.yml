@@ -7,6 +7,8 @@ on:
       - "tools/CUE4Parse.BrowserProbe/**"
       - "tools/NovaSparx.TextureFixture/**"
       - ".github/workflows/texture-package-probe.yml"
+      - "tools/NovaSparx.ReferenceIndex/**"
+      - "PublicFortniteSources.cs"
   pull_request:
     paths:
       - "tools/CUE4Parse.BrowserProbe/**"
@@ -18,9 +20,77 @@ permissions:
   contents: read
 
 jobs:
-  browser-wasm:
+  package-index:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Build live package-id location index
+        env:
+          NOVASPARX_CACHE_DIR: /tmp/novasparx-texture-package-index
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          dotnet run \
+            --project tools/NovaSparx.ReferenceIndex/NovaSparx.ReferenceIndex.csproj \
+            --configuration Release \
+            -- web/reference-index
+
+          test -s web/location-index/manifest.json
+          test -s web/location-index/package-id/manifest.json
+
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          location = json.loads(
+              Path("web/location-index/manifest.json").read_text(encoding="utf-8")
+          )
+          package_ids = json.loads(
+              Path("web/location-index/package-id/manifest.json").read_text(encoding="utf-8")
+          )
+
+          if location.get("schema") != "novasparx.asset-locations.v1":
+              raise SystemExit("Unexpected asset location schema.")
+
+          if package_ids.get("schema") != "novasparx.package-id-locations.v1":
+              raise SystemExit("Unexpected package-id location schema.")
+
+          if location.get("fortniteVersion") != package_ids.get("fortniteVersion"):
+              raise SystemExit("Location/package-id build mismatch.")
+
+          if int(package_ids.get("entries") or 0) < 1_000_000:
+              raise SystemExit("Package-id index is unexpectedly small.")
+
+          print(
+              "Package-id index ready:",
+              package_ids.get("entries"),
+              "entries across",
+              package_ids.get("shards"),
+              "shards",
+          )
+          PY
+
+      - name: Preserve Layer 8 live location indices
+        uses: actions/upload-artifact@v4
+        with:
+          name: layer8-live-location-index
+          path: web/location-index
+          if-no-files-found: error
+
+  browser-wasm:
+    needs: package-index
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -29,6 +99,12 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Download live Layer 8 location indices
+        uses: actions/download-artifact@v4
+        with:
+          name: layer8-live-location-index
+          path: web/location-index
 
       - name: Check out verified current CUE4Parse master
         if: matrix.source == 'master'
@@ -80,6 +156,7 @@ jobs:
           REQUIRE_LIVE_TEXTURE: "1"
           REQUIRE_RELAY_TEXTURE: "1"
           REQUIRE_GENERIC_TEXTURE: "1"
+          REQUIRE_ASSET_REFERENCES: "1"
           REQUIRE_PUBLIC_SOURCE_CORS: "1"
         shell: bash
         run: |

@@ -280,6 +280,41 @@ try {
   const { runMain, getConfig, setModuleImports } =
     await dotnet.withDiagnosticTracing(false).create();
 
+  setModuleImports("reference-view", {
+    emit(path, exportType, referencesJson) {
+      let references;
+
+      try {
+        references =
+          JSON.parse(
+            String(
+              referencesJson ||
+              "[]"
+            )
+          );
+      } catch {
+        throw new Error(
+          "Reference runtime returned invalid JSON"
+        );
+      }
+
+      if (!Array.isArray(references)) {
+        throw new Error(
+          "Reference runtime returned a non-array payload"
+        );
+      }
+
+      postMessage({
+        type: "references",
+        path:
+          String(path || ""),
+        exportType:
+          String(exportType || ""),
+        references
+      });
+    }
+  });
+
   setModuleImports("texture-view", {
     render(width, height, encoded, path) {
       if (
@@ -332,7 +367,9 @@ try {
     test ===
       "live-texture-relay" ||
     test ===
-      "resolve-texture-relay"
+      "resolve-texture-relay" ||
+    test ===
+      "resolve-references-relay"
   ) {
     restoreFetch =
       installRangeRelayFetch(
@@ -375,8 +412,54 @@ try {
                 )
             ]
           : test ===
-              "resolve-texture-relay"
+              "resolve-references-relay"
             ? [
+                "--resolve-references-path=" +
+                  String(
+                    workerUrl.searchParams
+                      .get("path") ||
+                    ""
+                  ),
+                "--resolve-references-toc=" +
+                  String(
+                    workerUrl.searchParams
+                      .get("toc") ||
+                    ""
+                  ),
+                "--resolve-references-manifest-url=" +
+                  String(
+                    workerUrl.searchParams
+                      .get("manifest") ||
+                    ""
+                  ),
+                "--resolve-references-chunk-base=" +
+                  String(
+                    workerUrl.searchParams
+                      .get("chunkBase") ||
+                    ""
+                  ),
+                "--resolve-references-mappings-api=" +
+                  String(
+                    workerUrl.searchParams
+                      .get("mappingsApi") ||
+                    "https://api.fortniteapi.com/v1/mappings"
+                  ),
+                "--resolve-references-aes-api=" +
+                  String(
+                    workerUrl.searchParams
+                      .get("aesApi") ||
+                    "https://export-service-new.dillyapis.com/v1/aes"
+                  ),
+                "--resolve-references-export-hash=" +
+                  String(
+                    workerUrl.searchParams
+                      .get("exportHash") ||
+                    ""
+                  )
+              ]
+            : test ===
+                "resolve-texture-relay"
+              ? [
                 "--resolve-texture-path=" +
                   String(
                     workerUrl.searchParams
@@ -418,6 +501,12 @@ try {
                     workerUrl.searchParams
                       .get("maxSize") ||
                     "1024"
+                  ),
+                "--resolve-texture-export-hash=" +
+                  String(
+                    workerUrl.searchParams
+                      .get("exportHash") ||
+                    ""
                   )
               ]
             : [];
