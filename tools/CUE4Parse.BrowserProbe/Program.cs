@@ -83,6 +83,19 @@ if (referencePathArgument is not null)
             args,
             "--resolve-references-aes-api=");
 
+    var referenceExportHashArgument =
+        args.FirstOrDefault(
+            argument =>
+                argument.StartsWith(
+                    "--resolve-references-export-hash=",
+                    StringComparison.Ordinal));
+
+    var referenceExportHash =
+        referenceExportHashArgument is null
+            ? ""
+            : referenceExportHashArgument[
+                "--resolve-references-export-hash=".Length..];
+
     using var timeout =
         new CancellationTokenSource(
             TimeSpan.FromSeconds(
@@ -96,7 +109,8 @@ if (referencePathArgument is not null)
             chunkBaseUrl,
             mappingsApiUrl,
             aesApiUrl,
-            timeout.Token);
+            timeout.Token,
+            referenceExportHash);
 
     return 0;
 }
@@ -168,6 +182,19 @@ if (texturePathArgument is not null)
             args,
             "--resolve-texture-aes-api=");
 
+    var textureExportHashArgument =
+        args.FirstOrDefault(
+            argument =>
+                argument.StartsWith(
+                    "--resolve-texture-export-hash=",
+                    StringComparison.Ordinal));
+
+    var textureExportHash =
+        textureExportHashArgument is null
+            ? ""
+            : textureExportHashArgument[
+                "--resolve-texture-export-hash=".Length..];
+
     var maxSizeArgument =
         args.FirstOrDefault(
             argument =>
@@ -202,7 +229,8 @@ if (texturePathArgument is not null)
         mappingsApiUrl,
         aesApiUrl,
         maxPreviewSize,
-        timeout.Token);
+        timeout.Token,
+        textureExportHash);
 
     return 0;
 }
