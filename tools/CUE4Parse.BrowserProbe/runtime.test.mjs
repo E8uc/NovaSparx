@@ -502,7 +502,7 @@ const server = http.createServer(async (req, res) => {
       res.end(Buffer.from(bytes));
       return;
     }
-  if (/^\/location-index\/(manifest\.json|[a-f0-9]{2}\.json\.gz)$/.test(pathname)) {
+  if (/^\/location-index\/(?:manifest\.json|[a-f0-9]{2}\.json\.gz|package-id\/(?:manifest\.json|[a-f0-9]{2}\.json\.gz))$/.test(pathname)) {
     try {
       const bytes = fs.readFileSync(path.resolve('web', '.' + pathname));
       res.setHeader('Content-Type', pathname.endsWith('.gz') ? 'application/gzip' : 'application/json');
@@ -1548,13 +1548,18 @@ try {
     };
 
     const runReferenceWorker =
-      async meshLocation =>
+      async (
+        assetLocation,
+        exportHash =
+          ''
+      ) =>
         await page.evaluate(
         async ({
           assetPath,
           containerToc,
           manifestUrl,
-          chunkBase
+          chunkBase,
+          exportHash
         }) => {
           return await new Promise(
             (
@@ -1576,6 +1581,11 @@ try {
                     'https://api.fortniteapi.com/v1/mappings',
                   aesApi:
                     'https://export-service-new.dillyapis.com/v1/aes',
+                  exportHash:
+                    String(
+                      exportHash ||
+                      ''
+                    ),
                   relay:
                     '/edge/range'
                 });
@@ -1731,15 +1741,592 @@ try {
         },
         {
           assetPath:
-            meshLocation.path,
+            assetLocation.path,
           containerToc:
-            meshLocation.toc,
+            assetLocation.toc,
           manifestUrl:
             live.source,
           chunkBase:
-            LIVE_CHUNK_BASE
+            LIVE_CHUNK_BASE,
+          exportHash
         }
       );
+
+    const resolvePackageIdLocation =
+      async packageId =>
+        await page.evaluate(
+          async packageId => {
+            const bounded =
+              async (
+                response,
+                maxBytes,
+                label
+              ) => {
+                if (!response.ok)
+                  throw new Error(
+                    label +
+                    ' HTTP ' +
+                    response.status
+                  );
+
+                const reader =
+                  response.body
+                    ?.getReader?.();
+
+                if (!reader) {
+                  const bytes =
+                    new Uint8Array(
+                      await response
+                        .arrayBuffer()
+                    );
+
+                  if (
+                    bytes.byteLength >
+                    maxBytes
+                  ) {
+                    throw new Error(
+                      label +
+                      ' exceeded byte budget'
+                    );
+                  }
+
+                  return new Blob([
+                    bytes
+                  ]);
+                }
+
+                const chunks = [];
+                let size = 0;
+
+                try {
+                  for (;;) {
+                    const {
+                      value,
+                      done
+                    } =
+                      await reader
+                        .read();
+
+                    if (done) break;
+                    if (!value?.byteLength)
+                      continue;
+
+                    size +=
+                      value.byteLength;
+
+                    if (
+                      size >
+                      maxBytes
+                    ) {
+                      throw new Error(
+                        label +
+                        ' exceeded byte budget'
+                      );
+                    }
+
+                    chunks.push(
+                      value
+                    );
+                  }
+                } finally {
+                  try {
+                    await reader
+                      .cancel();
+                  } catch {}
+
+                  try {
+                    reader
+                      .releaseLock();
+                  } catch {}
+                }
+
+                return new Blob(
+                  chunks
+                );
+              };
+
+            const key =
+              String(
+                packageId ||
+                ''
+              )
+                .trim()
+                .toLowerCase();
+
+            if (
+              !/^[0-9a-f]{16}$/
+                .test(
+                  key
+                )
+            ) {
+              throw new Error(
+                'Invalid PackageId lookup key'
+              );
+            }
+
+            const [
+              locationMetaBlob,
+              packageMetaBlob
+            ] =
+              await Promise.all([
+                bounded(
+                  await fetch(
+                    '/location-index/manifest.json'
+                  ),
+                  128 * 1024,
+                  'Location manifest'
+                ),
+                bounded(
+                  await fetch(
+                    '/location-index/package-id/manifest.json'
+                  ),
+                  128 * 1024,
+                  'Package-id manifest'
+                )
+              ]);
+
+            const locationMeta =
+              JSON.parse(
+                await locationMetaBlob
+                  .text()
+              );
+
+            const packageMeta =
+              JSON.parse(
+                await packageMetaBlob
+                  .text()
+              );
+
+            if (
+              locationMeta.schema !==
+                'novasparx.asset-locations.v1' ||
+              packageMeta.schema !==
+                'novasparx.package-id-locations.v1' ||
+              packageMeta.shard !==
+                'package-id-low-byte' ||
+              packageMeta.fortniteVersion !==
+                locationMeta.fortniteVersion
+            ) {
+              throw new Error(
+                'Package-id index schema/build mismatch'
+              );
+            }
+
+            const shard =
+              key.slice(
+                -2
+              );
+
+            const compressed =
+              await bounded(
+                await fetch(
+                  '/location-index/package-id/' +
+                  shard +
+                  '.json.gz'
+                ),
+                3 * 1024 * 1024,
+                'Package-id shard'
+              );
+
+            const expanded =
+              await bounded(
+                new Response(
+                  compressed
+                    .stream()
+                    .pipeThrough(
+                      new DecompressionStream(
+                        'gzip'
+                      )
+                    )
+                ),
+                24 * 1024 * 1024,
+                'Expanded package-id shard'
+              );
+
+            const document =
+              JSON.parse(
+                await expanded
+                  .text()
+              );
+
+            const value =
+              document
+                ?.items?.[
+                  key
+                ];
+
+            if (
+              document?.schema !==
+                packageMeta.schema ||
+              document?.valueProperty !==
+                'path-toc' ||
+              !Array.isArray(
+                value
+              ) ||
+              value.length !==
+                2
+            ) {
+              throw new Error(
+                'PackageId is absent from the live reverse index'
+              );
+            }
+
+            const [
+              assetPath,
+              containerToc
+            ] =
+              value;
+
+            if (
+              typeof assetPath !==
+                'string' ||
+              typeof containerToc !==
+                'string' ||
+              !/\.(?:uasset|umap)$/i
+                .test(
+                  assetPath
+                ) ||
+              !/\.utoc$/i
+                .test(
+                  containerToc
+                ) ||
+              assetPath.includes(
+                '..'
+              ) ||
+              containerToc.includes(
+                '..'
+              )
+            ) {
+              throw new Error(
+                'Package-id location entry is invalid'
+              );
+            }
+
+            return {
+              packageId:
+                key,
+              path:
+                assetPath,
+              toc:
+                containerToc,
+              shard,
+              build:
+                packageMeta
+                  .fortniteVersion
+            };
+          },
+          packageId
+        );
+
+    const runTextureWorker =
+      async (
+        assetLocation,
+        exportHash =
+          '',
+        maxSize =
+          512
+      ) =>
+        await page.evaluate(
+          async ({
+            assetPath,
+            containerToc,
+            manifestUrl,
+            chunkBase,
+            exportHash,
+            maxSize
+          }) =>
+            await new Promise(
+              (
+                resolve,
+                reject
+              ) => {
+                const params =
+                  new URLSearchParams({
+                    test:
+                      'resolve-texture-relay',
+                    path:
+                      assetPath,
+                    toc:
+                      containerToc,
+                    manifest:
+                      manifestUrl,
+                    chunkBase,
+                    mappingsApi:
+                      'https://api.fortniteapi.com/v1/mappings',
+                    aesApi:
+                      'https://export-service-new.dillyapis.com/v1/aes',
+                    exportHash:
+                      String(
+                        exportHash ||
+                        ''
+                      ),
+                    maxSize:
+                      String(
+                        maxSize
+                      ),
+                    relay:
+                      '/edge/range'
+                  });
+
+                const worker =
+                  new Worker(
+                    '/worker.js?' +
+                    params.toString(),
+                    {
+                      type:
+                        'module'
+                    }
+                  );
+
+                const timeout =
+                  setTimeout(
+                    () => {
+                      worker
+                        .terminate();
+
+                      reject(
+                        new Error(
+                          'Mesh Texture worker timed out'
+                        )
+                      );
+                    },
+                    300000
+                  );
+
+                let pixels =
+                  null;
+
+                const fail =
+                  error => {
+                    clearTimeout(
+                      timeout
+                    );
+
+                    worker
+                      .terminate();
+
+                    reject(
+                      error instanceof
+                        Error
+                        ? error
+                        : new Error(
+                            String(
+                              error
+                            )
+                          )
+                    );
+                  };
+
+                worker.onerror =
+                  event =>
+                    fail(
+                      new Error(
+                        event.message ||
+                        'Mesh Texture worker failed'
+                      )
+                    );
+
+                worker.onmessage =
+                  event => {
+                    const message =
+                      event.data ||
+                      {};
+
+                    if (
+                      message.type ===
+                        'error'
+                    ) {
+                      fail(
+                        new Error(
+                          message.error ||
+                          'Mesh Texture worker failed'
+                        )
+                      );
+
+                      return;
+                    }
+
+                    if (
+                      message.type ===
+                        'pixels'
+                    ) {
+                      if (
+                        !(
+                          message.pixels instanceof
+                          ArrayBuffer
+                        ) ||
+                        message.width <=
+                          0 ||
+                        message.height <=
+                          0 ||
+                        message.width >
+                          2048 ||
+                        message.height >
+                          2048 ||
+                        message.pixels
+                          .byteLength !==
+                          message.width *
+                          message.height *
+                          4
+                      ) {
+                        fail(
+                          new Error(
+                            'Mesh Texture worker returned invalid RGBA pixels'
+                          )
+                        );
+
+                        return;
+                      }
+
+                      pixels = {
+                        path:
+                          String(
+                            message.path ||
+                            ''
+                          ),
+                        width:
+                          Number(
+                            message.width
+                          ),
+                        height:
+                          Number(
+                            message.height
+                          ),
+                        bytes:
+                          message.pixels
+                      };
+
+                      return;
+                    }
+
+                    if (
+                      message.type ===
+                        'done'
+                    ) {
+                      (async () => {
+                        try {
+                          if (
+                            Number(
+                              message.exitCode
+                            ) !==
+                            0
+                          ) {
+                            throw new Error(
+                              'Mesh Texture worker exited with ' +
+                              message.exitCode
+                            );
+                          }
+
+                          if (!pixels)
+                            throw new Error(
+                              'Mesh Texture worker completed without pixels'
+                            );
+
+                          const hash =
+                            await crypto
+                              .subtle
+                              .digest(
+                                'SHA-256',
+                                pixels
+                                  .bytes
+                              );
+
+                          const pixelsSha256 =
+                            Array.from(
+                              new Uint8Array(
+                                hash
+                              ),
+                              value =>
+                                value
+                                  .toString(
+                                    16
+                                  )
+                                  .padStart(
+                                    2,
+                                    '0'
+                                  )
+                            )
+                              .join('')
+                              .toUpperCase();
+
+                          const canvas =
+                            document
+                              .createElement(
+                                'canvas'
+                              );
+
+                          canvas.id =
+                            'mesh-layer8-texture';
+
+                          canvas.width =
+                            pixels.width;
+
+                          canvas.height =
+                            pixels.height;
+
+                          canvas
+                            .getContext(
+                              '2d'
+                            )
+                            .putImageData(
+                              new ImageData(
+                                new Uint8ClampedArray(
+                                  pixels.bytes
+                                ),
+                                pixels.width,
+                                pixels.height
+                              ),
+                              0,
+                              0
+                            );
+
+                          document.body
+                            .append(
+                              canvas
+                            );
+
+                          clearTimeout(
+                            timeout
+                          );
+
+                          worker
+                            .terminate();
+
+                          resolve({
+                            path:
+                              pixels.path,
+                            width:
+                              pixels.width,
+                            height:
+                              pixels.height,
+                            pixelsSha256
+                          });
+                        } catch (
+                          error
+                        ) {
+                          fail(
+                            error
+                          );
+                        }
+                      })();
+                    }
+                  };
+              }
+            ),
+          {
+            assetPath:
+              assetLocation.path,
+            containerToc:
+              assetLocation.toc,
+            manifestUrl:
+              live.source,
+            chunkBase:
+              LIVE_CHUNK_BASE
+                .toString(),
+            exportHash,
+            maxSize
+          }
+        );
 
     let referenceResult =
       null;
@@ -1851,7 +2438,19 @@ try {
           .map(
             item =>
               String(
-                item.packageId
+                item.kind ||
+                ''
+              ) +
+              '|' +
+              String(
+                item.packageId ||
+                ''
+              )
+                .toLowerCase() +
+              '|' +
+              String(
+                item.publicExportHash ||
+                ''
               )
                 .toLowerCase()
           )
@@ -1860,7 +2459,277 @@ try {
       referenceResult
         .references
         .length,
-      'StaticMesh reference runtime returned duplicate Material PackageIds'
+      'StaticMesh reference runtime returned duplicate dependency exports'
+    );
+
+    const materialReferences =
+      referenceResult
+        .references
+        .filter(
+          item =>
+            item?.kind ===
+              'material' &&
+            /^[0-9a-f]{16}$/i
+              .test(
+                String(
+                  item.packageId ||
+                  ''
+                )
+              )
+        );
+
+    assert.ok(
+      materialReferences.length >
+        0,
+      'StaticMesh reference runtime returned no typed Material dependencies'
+    );
+
+    const dependencyFailures =
+      [];
+
+    let selectedMaterial =
+      null;
+
+    let selectedMaterialLocation =
+      null;
+
+    let selectedMaterialResult =
+      null;
+
+    let selectedTexture =
+      null;
+
+    let selectedTextureLocation =
+      null;
+
+    for (
+      const rootMaterial of
+      materialReferences.slice(
+        0,
+        8
+      )
+    ) {
+      let current =
+        rootMaterial;
+
+      const visited =
+        new Set();
+
+      for (
+        let depth = 0;
+        depth < 5 &&
+        current;
+        depth++
+      ) {
+        const identity =
+          String(
+            current.packageId
+          )
+            .toLowerCase() +
+          '|' +
+          String(
+            current.publicExportHash ||
+            ''
+          )
+            .toLowerCase();
+
+        if (
+          visited.has(
+            identity
+          )
+        ) {
+          dependencyFailures.push({
+            packageId:
+              current.packageId,
+            error:
+              'material parent cycle'
+          });
+          break;
+        }
+
+        visited.add(
+          identity
+        );
+
+        try {
+          const location =
+            await resolvePackageIdLocation(
+              current.packageId
+            );
+
+          const materialResult =
+            await runReferenceWorker(
+              location,
+              current.publicExportHash ||
+                ''
+            );
+
+          const texture =
+            materialResult
+              .references
+              .find(
+                item =>
+                  item?.kind ===
+                    'texture' &&
+                  /^[0-9a-f]{16}$/i
+                    .test(
+                      String(
+                        item.packageId ||
+                        ''
+                      )
+                    )
+              );
+
+          if (texture) {
+            selectedMaterial =
+              current;
+
+            selectedMaterialLocation =
+              location;
+
+            selectedMaterialResult =
+              materialResult;
+
+            selectedTexture =
+              texture;
+
+            selectedTextureLocation =
+              await resolvePackageIdLocation(
+                texture.packageId
+              );
+
+            break;
+          }
+
+          const parent =
+            materialResult
+              .references
+              .find(
+                item =>
+                  item?.kind ===
+                    'material-parent' &&
+                  /^[0-9a-f]{16}$/i
+                    .test(
+                      String(
+                        item.packageId ||
+                        ''
+                      )
+                    )
+              );
+
+          if (!parent) {
+            dependencyFailures.push({
+              packageId:
+                current.packageId,
+              exportType:
+                materialResult
+                  .exportType,
+              references:
+                materialResult
+                  .references
+            });
+
+            break;
+          }
+
+          current =
+            parent;
+        } catch (
+          error
+        ) {
+          dependencyFailures.push({
+            packageId:
+              current.packageId,
+            publicExportHash:
+              current.publicExportHash ||
+              '',
+            error:
+              String(
+                error?.message ||
+                error
+              )
+          });
+
+          break;
+        }
+      }
+
+      if (
+        selectedTexture &&
+        selectedTextureLocation
+      ) {
+        break;
+      }
+    }
+
+    assert.ok(
+      selectedMaterial &&
+      selectedMaterialLocation &&
+      selectedMaterialResult &&
+      selectedTexture &&
+      selectedTextureLocation,
+      'No StaticMesh Material chain resolved to a Texture PackageId: ' +
+      JSON.stringify(
+        dependencyFailures
+      )
+    );
+
+    const meshTexture =
+      await runTextureWorker(
+        selectedTextureLocation,
+        selectedTexture
+          .publicExportHash ||
+          '',
+        512
+      );
+
+    assert.ok(
+      meshTexture.width >
+        0 &&
+      meshTexture.height >
+        0 &&
+      meshTexture.pixelsSha256,
+      'StaticMesh Layer 8 Texture decode returned no real pixels'
+    );
+
+    assert.equal(
+      meshTexture.path,
+      selectedTextureLocation
+        .path,
+      'StaticMesh Layer 8 Texture decode did not restore canonical Texture path'
+    );
+
+    result.staticMeshLayer8ImageProven =
+      true;
+
+    result.staticMeshLayer8Image = {
+      mesh:
+        selectedMesh,
+      material: {
+        reference:
+          selectedMaterial,
+        location:
+          selectedMaterialLocation,
+        exportType:
+          selectedMaterialResult
+            .exportType
+      },
+      texture: {
+        reference:
+          selectedTexture,
+        location:
+          selectedTextureLocation,
+        decoded:
+          meshTexture
+      }
+    };
+
+    console.log(
+      'STATIC_MESH_LAYER8_IMAGE_PROVEN',
+      JSON.stringify(
+        result
+          .staticMeshLayer8Image
+      )
     );
 
     const referenceNetwork = {
