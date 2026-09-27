@@ -436,11 +436,70 @@ try {
               ]
             : [];
 
+  const nativeConsoleLog =
+    console.log.bind(
+      console
+    );
+
+  if (
+    test ===
+      "resolve-mesh-materials-relay"
+  ) {
+    console.log =
+      (...values) => {
+        nativeConsoleLog(
+          ...values
+        );
+
+        const line =
+          values
+            .map(
+              value =>
+                String(value)
+            )
+            .join(" ");
+
+        const prefix =
+          "NOVASPARX_MESH_MATERIALS|";
+
+        const offset =
+          line.indexOf(
+            prefix
+          );
+
+        if (offset < 0) {
+          return;
+        }
+
+        try {
+          postMessage({
+            type:
+              "mesh-materials",
+            ...JSON.parse(
+              line.slice(
+                offset +
+                  prefix.length
+              )
+            )
+          });
+        } catch (
+          error
+        ) {
+          fail(
+            error
+          );
+        }
+      };
+  }
+
   const exitCode =
     await runMain(
       getConfig().mainAssemblyName,
       args
     );
+
+  console.log =
+    nativeConsoleLog;
 
   restoreFetch?.();
 
