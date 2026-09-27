@@ -32,6 +32,18 @@ internal static class BrowserTextureRuntime
     private const int DefaultPreviewSize = 1024;
     private const int MaxPreviewSize = 2048;
 
+    // Reference discovery only needs serialized UObject properties such as
+    // StaticMaterials, Parent and TextureParameterValues. Parsing a full
+    // UStaticMesh would continue into render geometry that View Image does
+    // not need and can require unrelated bulk payloads.
+    private sealed class BrowserReferenceObject :
+        CUE4Parse.UE4.Assets.Exports.UObject
+    {
+        public BrowserReferenceObject()
+        {
+        }
+    }
+
     [DynamicDependency(
         DynamicallyAccessedMemberTypes.PublicParameterlessConstructor,
         typeof(UTexture2D))]
@@ -57,6 +69,9 @@ internal static class BrowserTextureRuntime
             publicExportHash,
             cancellationToken);
 
+    [DynamicDependency(
+        DynamicallyAccessedMemberTypes.PublicParameterlessConstructor,
+        typeof(BrowserReferenceObject))]
     [DynamicDependency(
         DynamicallyAccessedMemberTypes.PublicParameterlessConstructor,
         typeof(UStaticMesh))]
@@ -579,6 +594,36 @@ internal static class BrowserTextureRuntime
         {
             throw new InvalidOperationException(
                 "Texture2D constructor is unavailable after browser trimming.");
+        }
+
+        if (referencesOnly)
+        {
+            foreach (
+                var serializedClass in
+                new[]
+                {
+                    "StaticMesh",
+                    "MaterialInstanceConstant",
+                    "LandscapeMaterialInstanceConstant",
+                    "MaterialInstance",
+                    "Material"
+                })
+            {
+                ObjectTypeRegistry.RegisterClass(
+                    serializedClass,
+                    typeof(BrowserReferenceObject));
+            }
+
+            if (Activator.CreateInstance(
+                    typeof(BrowserReferenceObject))
+                is not BrowserReferenceObject)
+            {
+                throw new InvalidOperationException(
+                    "Reference-only UObject constructor is unavailable after browser trimming.");
+            }
+
+            Console.WriteLine(
+                "RUNTIME_REFERENCE_PROPERTY_ONLY|StaticMesh,MaterialInstanceConstant,LandscapeMaterialInstanceConstant,MaterialInstance,Material");
         }
 
         CUE4Parse.Globals
