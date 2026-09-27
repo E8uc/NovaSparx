@@ -567,19 +567,19 @@ internal static class BrowserTextureRuntime
                     "The StaticMesh exposed no typed material references.");
             }
 
-            var sparseBytes =
+            var meshSparseBytes =
                 sparse.Values
                     .Sum(
                         backing =>
                             backing.StoredBytes);
 
             if (
-                sparseBytes <= 0 ||
-                sparseBytes >
+                meshSparseBytes <= 0 ||
+                meshSparseBytes >
                     MaxSparseBytes)
             {
                 throw new InvalidDataException(
-                    $"The sparse IoStore working set is outside the browser memory budget: {sparseBytes} bytes.");
+                    $"The sparse IoStore working set is outside the browser memory budget: {meshSparseBytes} bytes.");
             }
 
             var encoded =
@@ -587,7 +587,7 @@ internal static class BrowserTextureRuntime
                     materialReferences);
 
             Console.WriteLine(
-                $"RUNTIME_STATICMESH_MATERIALS_BROWSER_OK|{canonicalPath}|{targetReader.Name}|materials={materialReferences.Count}|sparse={sparseBytes}");
+                $"RUNTIME_STATICMESH_MATERIALS_BROWSER_OK|{canonicalPath}|{targetReader.Name}|materials={materialReferences.Count}|sparse={meshSparseBytes}");
 
             MeshReferenceProbe.Report(
                 canonicalPath,
