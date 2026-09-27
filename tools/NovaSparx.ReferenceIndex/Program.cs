@@ -210,6 +210,11 @@ var locationOutputDirectory =
         generatedRoot,
         "location-index");
 
+var packageIdOutputDirectory =
+    Path.Combine(
+        generatedRoot,
+        "package-id-index");
+
 var assetListOutputDirectory =
     Path.Combine(
         generatedRoot,
@@ -223,6 +228,12 @@ var packageLocations =
     new SortedDictionary<
         string,
         string>(
+            StringComparer.Ordinal);
+
+var packageIdLocations =
+    new SortedDictionary<
+        string,
+        string[]>(
             StringComparer.Ordinal);
 
 var locationContainers =
@@ -273,11 +284,68 @@ foreach (
     packageLocations[path] =
         tocPath;
 
+    if (
+        !IsOptionalPackagePath(
+            canonicalPath))
+    {
+        var packageId =
+            entry
+                .ChunkId
+                .AsPackageId()
+                .id;
+
+        var packageIdKey =
+            packageId
+                .ToString(
+                    "x16");
+
+        if (
+            packageIdLocations.TryGetValue(
+                packageIdKey,
+                out var existingPackage) &&
+            (
+                existingPackage.Length != 2 ||
+                !existingPackage[0].Equals(
+                    canonicalPath,
+                    StringComparison.OrdinalIgnoreCase)
+            ))
+        {
+            throw new InvalidDataException(
+                $"FPackageId collision for {packageIdKey}: {existingPackage.ElementAtOrDefault(0)} vs {canonicalPath}.");
+        }
+
+        packageIdLocations[
+            packageIdKey] =
+            [
+                canonicalPath,
+                tocPath
+            ];
+    }
+
     canonicalAssetPaths.Add(
         canonicalPath);
 
     locationContainers.Add(
         tocPath);
+}
+
+static bool IsOptionalPackagePath(
+    string path)
+{
+    var extensionSeparator =
+        path.LastIndexOf(
+            '.');
+
+    return
+        extensionSeparator >
+            1 &&
+        path
+            .AsSpan(
+                0,
+                extensionSeparator)
+            .EndsWith(
+                ".o",
+                StringComparison.Ordinal);
 }
 
 static byte LocationShard(
@@ -495,6 +563,233 @@ WriteLocationIndexAsync(
         totalBytes);
 }
 
+static byte PackageIdShard(
+    string value)
+{
+    if (
+        value.Length != 16 ||
+        !ulong.TryParse(
+            value,
+            System.Globalization.NumberStyles.HexNumber,
+            System.Globalization.CultureInfo.InvariantCulture,
+            out var packageId))
+    {
+        throw new InvalidDataException(
+            $"Invalid FPackageId index key: {value}");
+    }
+
+    return (byte)(
+        packageId &
+        0xff);
+}
+
+static async Task<(
+    int Entries,
+    int Shards,
+    long Bytes)>
+WritePackageIdIndexAsync(
+    string root,
+    IReadOnlyDictionary<
+        string,
+        string[]> source,
+    string version,
+    int containerCount,
+    CancellationToken cancellationToken)
+{
+    var temporary =
+        root +
+        ".tmp";
+
+    if (
+        Directory.Exists(
+            temporary))
+    {
+        Directory.Delete(
+            temporary,
+            recursive: true);
+    }
+
+    Directory.CreateDirectory(
+        temporary);
+
+    var buckets =
+        new Dictionary<
+            byte,
+            SortedDictionary<
+                string,
+                string[]>>();
+
+    foreach (
+        var pair in source)
+    {
+        var shard =
+            PackageIdShard(
+                pair.Key);
+
+        if (
+            !buckets.TryGetValue(
+                shard,
+                out var values))
+        {
+            values =
+                new SortedDictionary<
+                    string,
+                    string[]>(
+                        StringComparer.Ordinal);
+
+            buckets[
+                shard] =
+                values;
+        }
+
+        values[
+            pair.Key] =
+            pair.Value;
+    }
+
+    var options =
+        new JsonSerializerOptions
+        {
+            PropertyNamingPolicy =
+                JsonNamingPolicy.CamelCase,
+            WriteIndented =
+                false
+        };
+
+    long totalBytes = 0;
+
+    foreach (
+        var pair in buckets)
+    {
+        var path =
+            Path.Combine(
+                temporary,
+                $"{pair.Key:x2}.json.gz");
+
+        await using var file =
+            new FileStream(
+                path,
+                FileMode.Create,
+                FileAccess.Write,
+                FileShare.None);
+
+        await using var gzip =
+            new GZipStream(
+                file,
+                CompressionLevel.SmallestSize);
+
+        var payload =
+            new Dictionary<
+                string,
+                object?>
+            {
+                ["schema"] =
+                    "novasparx.package-id-locations.v1",
+
+                ["keyEncoding"] =
+                    "fpackageid-hex16",
+
+                ["valueProperties"] =
+                    new[]
+                    {
+                        "path",
+                        "toc"
+                    },
+
+                ["items"] =
+                    pair.Value
+            };
+
+        await JsonSerializer
+            .SerializeAsync(
+                gzip,
+                payload,
+                options,
+                cancellationToken);
+
+        await gzip.FlushAsync(
+            cancellationToken);
+
+        totalBytes +=
+            file.Length;
+    }
+
+    var manifest =
+        new
+        {
+            schema =
+                "novasparx.package-id-locations.v1",
+
+            builtAt =
+                DateTimeOffset.UtcNow,
+
+            fortniteVersion =
+                version,
+
+            keyEncoding =
+                "fpackageid-hex16",
+
+            hash =
+                "fpackageid-low-byte",
+
+            valueProperties =
+                new[]
+                {
+                    "path",
+                    "toc"
+                },
+
+            entries =
+                source.Count,
+
+            containers =
+                containerCount,
+
+            shards =
+                buckets.Count,
+
+            bytes =
+                totalBytes,
+
+            path =
+                "{shard}.json.gz"
+        };
+
+    await File.WriteAllTextAsync(
+        Path.Combine(
+            temporary,
+            "manifest.json"),
+        JsonSerializer.Serialize(
+            manifest,
+            new JsonSerializerOptions
+            {
+                PropertyNamingPolicy =
+                    JsonNamingPolicy.CamelCase,
+                WriteIndented =
+                    true
+            }) +
+        "\n",
+        cancellationToken);
+
+    if (
+        Directory.Exists(
+            root))
+    {
+        Directory.Delete(
+            root,
+            recursive: true);
+    }
+
+    Directory.Move(
+        temporary,
+        root);
+
+    return (
+        source.Count,
+        buckets.Count,
+        totalBytes);
+}
+
 static async Task<(
     int Entries,
     long Bytes,
@@ -677,6 +972,33 @@ var locationStats =
 
 Console.WriteLine(
     $"ASSET_LOCATION_INDEX|packages={locationStats.Entries}|containers={locationContainers.Count}|shards={locationStats.Shards}|bytes={locationStats.Bytes}");
+
+if (
+    packageIdLocations.Count <
+        1)
+{
+    throw new InvalidDataException(
+        "Mounted Fortnite IoStore indexes exposed no package IDs.");
+}
+
+var packageIdStats =
+    await WritePackageIdIndexAsync(
+        packageIdOutputDirectory,
+        packageIdLocations,
+        version,
+        locationContainers.Count,
+        timeout.Token);
+
+Console.WriteLine(
+    $"PACKAGE_ID_LOCATION_INDEX|packages={packageIdStats.Entries}|containers={locationContainers.Count}|shards={packageIdStats.Shards}|bytes={packageIdStats.Bytes}");
+
+if (
+    packageIdStats.Entries >
+        locationStats.Entries)
+{
+    throw new InvalidDataException(
+        $"Package-id location count {packageIdStats.Entries} exceeds path location count {locationStats.Entries}.");
+}
 
 var assetListStats =
     await WriteAssetListAsync(

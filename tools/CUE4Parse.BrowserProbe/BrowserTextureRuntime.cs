@@ -5,6 +5,7 @@ using CUE4Parse.Encryption.Aes;
 using CUE4Parse.FileProvider;
 using CUE4Parse.UE4.Assets;
 using CUE4Parse.UE4.Assets.Exports.Texture;
+using CUE4Parse.UE4.Assets.Exports.StaticMesh;
 using CUE4Parse.UE4.IO;
 using CUE4Parse.UE4.IO.Objects;
 using CUE4Parse.UE4.Readers;
@@ -21,7 +22,11 @@ internal static class BrowserTextureRuntime
     private const int MaxAesBytes = 2 * 1024 * 1024;
     private const int MaxMappingsBytes = 32 * 1024 * 1024;
     private const int MaxMappingsExpandedBytes = 48 * 1024 * 1024;
-    private const int MaxTocBytes = 2 * 1024 * 1024;
+    private const int MaxGlobalTocBytes = 2 * 1024 * 1024;
+    private const int MaxTargetTocBytes = 16 * 1024 * 1024;
+    // Branch-only proof budget. Production Mesh View Image must use the
+    // generated package descriptor path instead of downloading a huge TOC.
+    private const int MaxMeshReferenceProofTocBytes = 64 * 1024 * 1024;
     private const int MaxBlockBytes = 4 * 1024 * 1024;
     private const long MaxSparseBytes = 64L * 1024 * 1024;
     private const int DefaultPreviewSize = 1024;
@@ -30,6 +35,9 @@ internal static class BrowserTextureRuntime
     [DynamicDependency(
         DynamicallyAccessedMemberTypes.PublicParameterlessConstructor,
         typeof(UTexture2D))]
+    [DynamicDependency(
+        DynamicallyAccessedMemberTypes.PublicParameterlessConstructor,
+        typeof(UStaticMesh))]
     public static async Task RunAsync(
         string assetPath,
         string containerToc,
@@ -38,11 +46,12 @@ internal static class BrowserTextureRuntime
         string mappingsApiUrl,
         string aesApiUrl,
         int maxPreviewSize,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool resolveMeshMaterials = false)
     {
         if (!OperatingSystem.IsBrowser())
             throw new PlatformNotSupportedException(
-                "NovaSparx Texture runtime requires browser-wasm.");
+                "NovaSparx package runtime requires browser-wasm.");
 
         var cleanPath =
             NormalizeAssetPath(
@@ -55,7 +64,7 @@ internal static class BrowserTextureRuntime
 
         if (string.IsNullOrWhiteSpace(cleanPath))
             throw new ArgumentException(
-                "NovaSparx Texture runtime requires an exact asset path.",
+                "NovaSparx package runtime requires an exact asset path.",
                 nameof(assetPath));
 
         if (!cleanPath.EndsWith(
@@ -63,7 +72,7 @@ internal static class BrowserTextureRuntime
                 StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidDataException(
-                "NovaSparx Texture runtime accepts exact .uasset Texture paths only.");
+                "NovaSparx package runtime accepts exact .uasset paths only.");
         }
 
         if (string.IsNullOrWhiteSpace(cleanToc) ||
@@ -72,7 +81,7 @@ internal static class BrowserTextureRuntime
                 StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidDataException(
-                "NovaSparx Texture runtime requires an exact IoStore .utoc path.");
+                "NovaSparx package runtime requires an exact IoStore .utoc path.");
         }
 
         maxPreviewSize =
@@ -216,11 +225,37 @@ internal static class BrowserTextureRuntime
                 manifest,
                 cleanToc);
 
+        if (
+            globalTocFile.FileSize <= 0 ||
+            globalTocFile.FileSize >
+                MaxGlobalTocBytes)
+        {
+            throw new InvalidDataException(
+                $"global.utoc size {globalTocFile.FileSize} is outside the browser TOC budget.");
+        }
+
+        var targetTocBudget =
+            resolveMeshMaterials
+                ? MaxMeshReferenceProofTocBytes
+                : MaxTargetTocBytes;
+
+        if (
+            targetTocFile.FileSize <= 0 ||
+            targetTocFile.FileSize >
+                targetTocBudget)
+        {
+            throw new InvalidDataException(
+                $"{targetTocFile.FileName} size {targetTocFile.FileSize} is outside the browser target-TOC budget {targetTocBudget}.");
+        }
+
+        Console.WriteLine(
+            $"RUNTIME_TOC_BUDGET|global={globalTocFile.FileSize}|target={targetTocFile.FileSize}|targetMax={targetTocBudget}|meshProof={resolveMeshMaterials}");
+
         var globalToc =
             await ReadFileAsync(
                 globalTocFile
                     .GetStream(),
-                MaxTocBytes,
+                MaxGlobalTocBytes,
                 "global.utoc",
                 cancellationToken);
 
@@ -228,7 +263,7 @@ internal static class BrowserTextureRuntime
             await ReadFileAsync(
                 targetTocFile
                     .GetStream(),
-                MaxTocBytes,
+                targetTocBudget,
                 targetTocFile.FileName,
                 cancellationToken);
 
@@ -484,12 +519,24 @@ internal static class BrowserTextureRuntime
             "Texture2D",
             typeof(UTexture2D));
 
+        ObjectTypeRegistry.RegisterClass(
+            "StaticMesh",
+            typeof(UStaticMesh));
+
         if (Activator.CreateInstance(
                 typeof(UTexture2D))
             is not UTexture2D)
         {
             throw new InvalidOperationException(
                 "Texture2D constructor is unavailable after browser trimming.");
+        }
+
+        if (Activator.CreateInstance(
+                typeof(UStaticMesh))
+            is not UStaticMesh)
+        {
+            throw new InvalidOperationException(
+                "StaticMesh constructor is unavailable after browser trimming.");
         }
 
         CUE4Parse.Globals
@@ -507,12 +554,77 @@ internal static class BrowserTextureRuntime
             Path.GetFileNameWithoutExtension(
                 canonicalPath);
 
-        var rootObject =
+        var targetPackage =
             provider
                 .LoadPackage(
-                    targetEntry)
+                    targetEntry);
+
+        var rootObject =
+            targetPackage
                 .GetExport(
                     objectName);
+
+        if (resolveMeshMaterials)
+        {
+            if (
+                rootObject is not
+                    UStaticMesh mesh)
+            {
+                throw new InvalidDataException(
+                    $"The exact package root is {rootObject.GetType().Name}, export type {rootObject.ExportType}; expected UStaticMesh.");
+            }
+
+            if (
+                targetPackage is not
+                    IoPackage ioPackage)
+            {
+                throw new InvalidDataException(
+                    "The live StaticMesh package is not an IoStore package.");
+            }
+
+            var materialReferences =
+                CollectMeshMaterialReferences(
+                    mesh,
+                    ioPackage,
+                    targetReader,
+                    targetEntry);
+
+            if (
+                materialReferences.Count <
+                    1)
+            {
+                throw new InvalidDataException(
+                    "The StaticMesh exposed no typed material references.");
+            }
+
+            var meshSparseBytes =
+                sparse.Values
+                    .Sum(
+                        backing =>
+                            backing.StoredBytes);
+
+            if (
+                meshSparseBytes <= 0 ||
+                meshSparseBytes >
+                    MaxSparseBytes)
+            {
+                throw new InvalidDataException(
+                    $"The sparse IoStore working set is outside the browser memory budget: {meshSparseBytes} bytes.");
+            }
+
+            var encoded =
+                JsonSerializer.Serialize(
+                    materialReferences);
+
+            Console.WriteLine(
+                $"RUNTIME_STATICMESH_MATERIALS_BROWSER_OK|{canonicalPath}|{targetReader.Name}|materials={materialReferences.Count}|sparse={meshSparseBytes}");
+
+            MeshReferenceProbe.Report(
+                canonicalPath,
+                encoded);
+
+            return;
+        }
 
         if (rootObject is not UTexture2D texture)
         {
@@ -599,6 +711,209 @@ internal static class BrowserTextureRuntime
             Convert.ToBase64String(
                 rgba),
             canonicalPath);
+    }
+
+    private sealed record MeshMaterialReference(
+        string Slot,
+        string PackageId,
+        string? PublicExportHash,
+        bool SamePackage,
+        int ExportIndex);
+
+    private static List<MeshMaterialReference>
+        CollectMeshMaterialReferences(
+            UStaticMesh mesh,
+            IoPackage package,
+            IoStoreReader reader,
+            FIoStoreEntry entry)
+    {
+        var rootPackageId =
+            entry
+                .ChunkId
+                .AsPackageId();
+
+        var importedPackages =
+            ImportedPackageIds(
+                reader,
+                rootPackageId);
+
+        var references =
+            new List<
+                MeshMaterialReference>();
+
+        for (
+            var index = 0;
+            index <
+                mesh.Materials.Length;
+            index++)
+        {
+            var material =
+                mesh.Materials[
+                    index];
+
+            if (
+                material is null ||
+                material.IsNull)
+            {
+                continue;
+            }
+
+            var slot =
+                index <
+                    mesh.StaticMaterials
+                        .Length
+                    ? mesh
+                        .StaticMaterials[
+                            index]
+                        .MaterialSlotName
+                        .Text
+                    : $"Slot_{index}";
+
+            if (material.IsExport)
+            {
+                references.Add(
+                    new MeshMaterialReference(
+                        slot,
+                        rootPackageId.id
+                            .ToString(
+                                "x16"),
+                        null,
+                        true,
+                        material.Index -
+                            1));
+
+                continue;
+            }
+
+            if (!material.IsImport)
+            {
+                continue;
+            }
+
+            var importIndex =
+                -material.Index -
+                1;
+
+            if (
+                importIndex < 0 ||
+                importIndex >=
+                    package
+                        .ImportMap
+                        .Length)
+            {
+                throw new InvalidDataException(
+                    $"StaticMesh material import index {importIndex} is outside the package import map.");
+            }
+
+            var objectIndex =
+                package.ImportMap[
+                    importIndex];
+
+            if (!objectIndex.IsPackageImport)
+            {
+                continue;
+            }
+
+            var importReference =
+                objectIndex
+                    .AsPackageImportRef;
+
+            if (
+                importReference
+                    .ImportedPackageIndex >=
+                importedPackages
+                    .Length)
+            {
+                throw new InvalidDataException(
+                    "StaticMesh material points outside the imported package table.");
+            }
+
+            string? publicExportHash =
+                null;
+
+            if (
+                package
+                    .ImportedPublicExportHashes
+                    is {
+                        } hashes)
+            {
+                if (
+                    importReference
+                        .ImportedPublicExportHashIndex >=
+                    hashes.Length)
+                {
+                    throw new InvalidDataException(
+                        "StaticMesh material points outside the imported public export hash table.");
+                }
+
+                publicExportHash =
+                    hashes[
+                        importReference
+                            .ImportedPublicExportHashIndex]
+                        .ToString(
+                            "x16");
+            }
+
+            var packageId =
+                importedPackages[
+                    importReference
+                        .ImportedPackageIndex];
+
+            references.Add(
+                new MeshMaterialReference(
+                    slot,
+                    packageId.id
+                        .ToString(
+                            "x16"),
+                    publicExportHash,
+                    false,
+                    -1));
+        }
+
+        return references;
+    }
+
+    private static FPackageId[]
+        ImportedPackageIds(
+            IoStoreReader reader,
+            FPackageId packageId)
+    {
+        var header =
+            reader.ContainerHeader
+            ?? throw new InvalidDataException(
+                "The IoStore container header is unavailable after prefetch.");
+
+        var index =
+            Array.IndexOf(
+                header.PackageIds,
+                packageId);
+
+        if (index >= 0)
+        {
+            return header
+                .StoreEntries[
+                    index]
+                .ImportedPackages
+                ?? [];
+        }
+
+        var optionalIndex =
+            Array.IndexOf(
+                header
+                    .OptionalSegmentPackageIds,
+                packageId);
+
+        if (optionalIndex >= 0)
+        {
+            return header
+                .OptionalSegmentStoreEntries[
+                    optionalIndex]
+                .ImportedPackages
+                ?? [];
+        }
+
+        throw new InvalidDataException(
+            $"The IoStore container header does not contain package id {packageId.id:x16}.");
     }
 
     private static int SelectPreviewMip(
