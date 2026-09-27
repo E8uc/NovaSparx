@@ -559,16 +559,54 @@ internal static class BrowserTextureRuntime
             new BrowserMemoryMappings(
                 mappingBytes);
 
-        ObjectTypeRegistry.RegisterClass(
-            "Texture2D",
-            typeof(UTexture2D));
-
-        if (Activator.CreateInstance(
-                typeof(UTexture2D))
-            is not UTexture2D)
+        if (referencesOnly)
         {
-            throw new InvalidOperationException(
-                "Texture2D constructor is unavailable after browser trimming.");
+            // Reference resolution only needs the serialized Unreal property
+            // bag. Mapping heavy visual classes to the base UObject keeps
+            // their real Class metadata while avoiding RenderData/BulkData
+            // custom deserializers that are irrelevant to Layer 8 image
+            // association.
+            foreach (
+                var serializedName in
+                new[]
+                {
+                    "StaticMesh",
+                    "SkeletalMesh",
+                    "Material",
+                    "MaterialInstance",
+                    "MaterialInstanceConstant"
+                })
+            {
+                ObjectTypeRegistry.RegisterClass(
+                    serializedName,
+                    typeof(
+                        CUE4Parse.UE4.Assets.Exports.UObject));
+            }
+
+            if (
+                Activator.CreateInstance(
+                    typeof(
+                        CUE4Parse.UE4.Assets.Exports.UObject))
+                is not
+                    CUE4Parse.UE4.Assets.Exports.UObject)
+            {
+                throw new InvalidOperationException(
+                    "UObject constructor is unavailable after browser trimming.");
+            }
+        }
+        else
+        {
+            ObjectTypeRegistry.RegisterClass(
+                "Texture2D",
+                typeof(UTexture2D));
+
+            if (Activator.CreateInstance(
+                    typeof(UTexture2D))
+                is not UTexture2D)
+            {
+                throw new InvalidOperationException(
+                    "Texture2D constructor is unavailable after browser trimming.");
+            }
         }
 
         CUE4Parse.Globals
