@@ -6,6 +6,7 @@ using CUE4Parse.FileProvider;
 using CUE4Parse.UE4.Assets;
 using CUE4Parse.UE4.Assets.Exports.Texture;
 using CUE4Parse.UE4.Assets.Exports.StaticMesh;
+using CUE4Parse.UE4.Assets.Exports.Material;
 using CUE4Parse.UE4.Assets.Objects;
 using CUE4Parse.UE4.Objects.UObject;
 using CUE4Parse.UE4.IO;
@@ -56,6 +57,15 @@ internal static class BrowserTextureRuntime
     [DynamicDependency(
         DynamicallyAccessedMemberTypes.PublicParameterlessConstructor,
         typeof(UStaticMesh))]
+    [DynamicDependency(
+        DynamicallyAccessedMemberTypes.PublicParameterlessConstructor,
+        typeof(UMaterial))]
+    [DynamicDependency(
+        DynamicallyAccessedMemberTypes.PublicParameterlessConstructor,
+        typeof(UMaterialInstance))]
+    [DynamicDependency(
+        DynamicallyAccessedMemberTypes.PublicParameterlessConstructor,
+        typeof(UMaterialInstanceConstant))]
     public static Task RunReferencesAsync(
         string assetPath,
         string containerToc,
@@ -575,7 +585,7 @@ internal static class BrowserTextureRuntime
             }
 
             var references =
-                ResolveMaterialPackageReferences(
+                ResolvePackageReferences(
                     rootObject,
                     ioPackage,
                     targetReader,
@@ -596,7 +606,7 @@ internal static class BrowserTextureRuntime
             }
 
             Console.WriteLine(
-                $"RUNTIME_REFERENCES_BROWSER_OK|{canonicalPath}|{rootObject.ExportType}|materials={references.Count}|sparse={referenceSparseBytes}");
+                $"RUNTIME_REFERENCES_BROWSER_OK|{canonicalPath}|{rootObject.ExportType}|references={references.Count}|sparse={referenceSparseBytes}");
 
             AssetReferenceProbe.Emit(
                 canonicalPath,
@@ -695,11 +705,12 @@ internal static class BrowserTextureRuntime
     }
 
     private sealed record PackageReference(
+        string Kind,
         string Slot,
         string PackageId);
 
     private static List<PackageReference>
-        ResolveMaterialPackageReferences(
+        ResolvePackageReferences(
             CUE4Parse.UE4.Assets.Exports.UObject rootObject,
             IoPackage package,
             IoStoreReader reader,
@@ -707,9 +718,33 @@ internal static class BrowserTextureRuntime
     {
         var indices =
             new List<(
+                string Kind,
                 string Slot,
                 FPackageIndex? Reference)>();
 
+        void Add(
+            string kind,
+            string slot,
+            FPackageIndex? reference)
+        {
+            if (
+                reference is null ||
+                reference.IsNull)
+            {
+                return;
+            }
+
+            indices.Add(
+                (
+                    kind,
+                    slot,
+                    reference
+                ));
+        }
+
+        // StaticMesh/Skeletal-style material arrays. FStaticMaterial is stable
+        // across the verified release and current master; fallback structs keep
+        // the resolver tolerant of mapped Fortnite variants.
         if (rootObject.TryGetValue(
                 out FStaticMaterial[] staticMaterials,
                 "StaticMaterials"))
@@ -724,76 +759,142 @@ internal static class BrowserTextureRuntime
                     staticMaterials[
                         index];
 
-                indices.Add(
-                    (
-                        string.IsNullOrWhiteSpace(
-                            material
-                                .MaterialSlotName
-                                .Text)
-                            ? $"slot-{index}"
-                            : material
-                                .MaterialSlotName
-                                .Text,
+                Add(
+                    "material",
+                    string.IsNullOrWhiteSpace(
                         material
-                            .MaterialInterface
-                    ));
+                            .MaterialSlotName
+                            .Text)
+                        ? $"material[{index}]"
+                        : material
+                            .MaterialSlotName
+                            .Text,
+                    material
+                        .MaterialInterface);
             }
         }
 
-        if (indices.Count == 0)
-        {
-            foreach (
-                var propertyName in
-                new[]
-                {
-                    "StaticMaterials",
-                    "Materials"
-                })
+        foreach (
+            var propertyName in
+            new[]
             {
-                if (!rootObject.TryGetValue(
-                        out FStructFallback[] fallbackMaterials,
-                        propertyName))
-                {
-                    continue;
-                }
+                "StaticMaterials",
+                "Materials"
+            })
+        {
+            if (!rootObject.TryGetValue(
+                    out FStructFallback[] fallbackMaterials,
+                    propertyName))
+            {
+                continue;
+            }
 
-                for (
-                    var index = 0;
-                    index <
-                        fallbackMaterials.Length;
-                    index++)
-                {
-                    var fallback =
-                        fallbackMaterials[
-                            index];
+            for (
+                var index = 0;
+                index <
+                    fallbackMaterials.Length;
+                index++)
+            {
+                var fallback =
+                    fallbackMaterials[
+                        index];
 
-                    var reference =
-                        fallback
-                            .GetOrDefault<
-                                FPackageIndex?>(
-                                "MaterialInterface");
+                var slot =
+                    fallback
+                        .GetOrDefault<
+                            FName>(
+                            "MaterialSlotName",
+                            new FName(
+                                "None"))
+                        .Text;
 
-                    var slot =
-                        fallback
-                            .GetOrDefault<
-                                FName>(
-                                "MaterialSlotName",
-                                new FName(
-                                    "None"))
-                            .Text;
+                Add(
+                    "material",
+                    string.IsNullOrWhiteSpace(
+                        slot) ||
+                    slot.Equals(
+                        "None",
+                        StringComparison.OrdinalIgnoreCase)
+                        ? $"material[{index}]"
+                        : slot,
+                    fallback
+                        .GetOrDefault<
+                            FPackageIndex?>(
+                            "MaterialInterface"));
+            }
+        }
 
-                    indices.Add(
-                        (
-                            string.IsNullOrWhiteSpace(
-                                slot) ||
-                            slot.Equals(
-                                "None",
-                                StringComparison.OrdinalIgnoreCase)
-                                ? $"slot-{index}"
-                                : slot,
-                            reference
-                        ));
-                }
+        // MaterialInstanceConstant changed public CLR property types between
+        // CUE4Parse 1.2.2.202609 and current master. Read the serialized
+        // property bag instead: its Unreal ObjectProperty remains FPackageIndex
+        // on both versions.
+        if (rootObject.TryGetValue(
+                out FStructFallback[] textureParameters,
+                "TextureParameterValues"))
+        {
+            for (
+                var index = 0;
+                index <
+                    textureParameters.Length;
+                index++)
+            {
+                var parameter =
+                    textureParameters[
+                        index];
+
+                var name =
+                    parameter
+                        .GetOrDefault<
+                            FName>(
+                            "ParameterName",
+                            new FName(
+                                "None"))
+                        .Text;
+
+                Add(
+                    "texture",
+                    string.IsNullOrWhiteSpace(
+                        name) ||
+                    name.Equals(
+                        "None",
+                        StringComparison.OrdinalIgnoreCase)
+                        ? $"texture[{index}]"
+                        : name,
+                    parameter
+                        .GetOrDefault<
+                            FPackageIndex?>(
+                            "ParameterValue"));
+            }
+        }
+
+        if (rootObject.TryGetValue(
+                out FPackageIndex parent,
+                "Parent"))
+        {
+            Add(
+                "parent-material",
+                "parent",
+                parent);
+        }
+
+        // Some mapped material variants expose this as a regular property.
+        // Base UMaterial versions that serialize it outside the property bag
+        // simply skip this path; parent/instance textures remain unaffected.
+        if (rootObject.TryGetValue(
+                out FPackageIndex[] referencedTextures,
+                "ReferencedTextures"))
+        {
+            for (
+                var index = 0;
+                index <
+                    referencedTextures.Length;
+                index++)
+            {
+                Add(
+                    "texture",
+                    $"texture[{index}]",
+                    referencedTextures[
+                        index]);
             }
         }
 
@@ -837,72 +938,97 @@ internal static class BrowserTextureRuntime
                 PackageReference>();
 
         var seen =
-            new HashSet<ulong>();
+            new HashSet<string>(
+                StringComparer.OrdinalIgnoreCase);
 
         foreach (
             var (
+                kind,
                 slot,
                 reference) in
             indices)
         {
             if (reference is null ||
-                reference.IsNull ||
-                !reference.IsImport)
+                reference.IsNull)
             {
                 continue;
             }
 
-            var importIndex =
-                -reference.Index -
-                1;
+            ulong dependencyId;
 
-            if (importIndex < 0 ||
-                importIndex >=
-                    package.ImportMap
+            if (reference.IsExport)
+            {
+                dependencyId =
+                    rootPackageId.id;
+            }
+            else
+            {
+                if (!reference.IsImport)
+                {
+                    continue;
+                }
+
+                var importIndex =
+                    -reference.Index -
+                    1;
+
+                if (importIndex < 0 ||
+                    importIndex >=
+                        package.ImportMap
+                            .Length)
+                {
+                    continue;
+                }
+
+                var objectIndex =
+                    package.ImportMap[
+                        importIndex];
+
+                if (!objectIndex.IsPackageImport)
+                {
+                    continue;
+                }
+
+                var packageReference =
+                    objectIndex
+                        .AsPackageImportRef;
+
+                if (packageReference
+                        .ImportedPackageIndex >=
+                    importedPackages
                         .Length)
-            {
-                continue;
+                {
+                    continue;
+                }
+
+                dependencyId =
+                    importedPackages[
+                        packageReference
+                            .ImportedPackageIndex]
+                        .id;
             }
 
-            var objectIndex =
-                package.ImportMap[
-                    importIndex];
+            var packageId =
+                dependencyId
+                    .ToString(
+                        "x16");
 
-            if (!objectIndex.IsPackageImport)
-            {
-                continue;
-            }
-
-            var packageReference =
-                objectIndex
-                    .AsPackageImportRef;
-
-            if (packageReference
-                    .ImportedPackageIndex >=
-                importedPackages
-                    .Length)
-            {
-                continue;
-            }
-
-            var dependency =
-                importedPackages[
-                    packageReference
-                        .ImportedPackageIndex];
+            var identity =
+                kind +
+                "|" +
+                packageId;
 
             if (!seen.Add(
-                    dependency.id))
+                    identity))
             {
                 continue;
             }
 
             output.Add(
                 new PackageReference(
+                    kind,
                     slot,
-                    dependency
-                        .id
-                        .ToString(
-                            "x16")));
+                    packageId));
         }
 
         return output;
