@@ -18,6 +18,9 @@ internal static partial class TexturePackageProbe
     [JSImport("render", "texture-view")]
     internal static partial void Render(int width, int height, string rgba, string path);
 
+    [JSImport("meshProof", "texture-view")]
+    internal static partial void MeshProof(string json);
+
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(UTexture2D))]
     public static void RunIfPresent()
     {
