@@ -1011,39 +1011,12 @@ internal static class BrowserTextureRuntime
                 string Slot,
                 FPackageIndex? Reference)> output)
     {
-        if (rootObject.TryGetValue(
-                out FStaticMaterial[] staticMaterials,
-                "StaticMaterials"))
-        {
-            for (
-                var index = 0;
-                index <
-                    staticMaterials.Length;
-                index++)
-            {
-                var material =
-                    staticMaterials[
-                        index];
-
-                output.Add(
-                    (
-                        "material",
-                        string.IsNullOrWhiteSpace(
-                            material
-                                .MaterialSlotName
-                                .Text)
-                            ? $"slot-{index}"
-                            : material
-                                .MaterialSlotName
-                                .Text,
-                        material
-                            .MaterialInterface
-                    ));
-            }
-        }
-
-        if (output.Count > 0)
-            return;
+        // Reference-only mode intentionally avoids mapping StaticMaterials
+        // into FStaticMaterial. That conversion uses reflection and requires a
+        // constructible CLR struct/class shape that is not stable under
+        // browser-WASM trimming. The serialized struct fallback below exposes
+        // the same Unreal MaterialInterface and MaterialSlotName fields
+        // without touching StaticMesh render geometry or reflection mapping.
 
         foreach (
             var propertyName in
