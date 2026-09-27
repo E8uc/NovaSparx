@@ -1188,7 +1188,7 @@ try {
         },
         {
           assetPath:
-            target.path,
+            target.path.toLowerCase(),
           containerToc:
             location.toc,
           expectedWidth:
@@ -1209,11 +1209,9 @@ try {
       );
 
     assert.equal(
-      generic.path
-        .toLowerCase(),
-      target.path
-        .toLowerCase(),
-      'Generic Texture runtime returned a different asset path'
+      generic.path,
+      target.path,
+      'Generic Texture runtime must restore the canonical IoStore asset path casing'
     );
 
     assert.equal(
