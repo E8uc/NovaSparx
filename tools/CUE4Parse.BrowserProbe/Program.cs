@@ -21,9 +21,18 @@ var texturePathArgument = args.FirstOrDefault(
         "--resolve-texture-path=",
         StringComparison.Ordinal));
 
-if (texturePathArgument is not null)
+var meshPathArgument = args.FirstOrDefault(
+    argument => argument.StartsWith(
+        "--resolve-mesh-path=",
+        StringComparison.Ordinal));
+
+var runtimePathArgument =
+    meshPathArgument ??
+    texturePathArgument;
+
+if (runtimePathArgument is not null)
 {
-    static string RequiredArgument(
+    static string RequiredRuntimeArgument(
         string[] arguments,
         string prefix)
     {
@@ -37,7 +46,7 @@ if (texturePathArgument is not null)
         if (value is null)
         {
             throw new ArgumentException(
-                $"Missing required browser Texture runtime argument: {prefix}");
+                $"Missing required browser asset runtime argument: {prefix}");
         }
 
         var result =
@@ -48,76 +57,109 @@ if (texturePathArgument is not null)
                 result))
         {
             throw new ArgumentException(
-                $"Browser Texture runtime argument is empty: {prefix}");
+                $"Browser asset runtime argument is empty: {prefix}");
         }
 
         return result;
     }
 
+    var isMesh =
+        meshPathArgument is not null;
+
+    var prefix =
+        isMesh
+            ? "--resolve-mesh-"
+            : "--resolve-texture-";
+
+    var assetPathPrefix =
+        prefix +
+        "path=";
+
     var assetPath =
-        texturePathArgument[
-            "--resolve-texture-path=".Length..];
+        runtimePathArgument[
+            assetPathPrefix.Length..];
 
     var containerToc =
-        RequiredArgument(
+        RequiredRuntimeArgument(
             args,
-            "--resolve-texture-toc=");
+            prefix +
+            "toc=");
 
     var manifestUrl =
-        RequiredArgument(
+        RequiredRuntimeArgument(
             args,
-            "--resolve-texture-manifest-url=");
+            prefix +
+            "manifest-url=");
 
     var chunkBaseUrl =
-        RequiredArgument(
+        RequiredRuntimeArgument(
             args,
-            "--resolve-texture-chunk-base=");
+            prefix +
+            "chunk-base=");
 
     var mappingsApiUrl =
-        RequiredArgument(
+        RequiredRuntimeArgument(
             args,
-            "--resolve-texture-mappings-api=");
+            prefix +
+            "mappings-api=");
 
     var aesApiUrl =
-        RequiredArgument(
+        RequiredRuntimeArgument(
             args,
-            "--resolve-texture-aes-api=");
-
-    var maxSizeArgument =
-        args.FirstOrDefault(
-            argument =>
-                argument.StartsWith(
-                    "--resolve-texture-max-size=",
-                    StringComparison.Ordinal));
-
-    var maxPreviewSize =
-        1024;
-
-    if (
-        maxSizeArgument is not null &&
-        !int.TryParse(
-            maxSizeArgument[
-                "--resolve-texture-max-size=".Length..],
-            out maxPreviewSize))
-    {
-        throw new ArgumentException(
-            "Invalid browser Texture max preview size.");
-    }
+            prefix +
+            "aes-api=");
 
     using var timeout =
         new CancellationTokenSource(
             TimeSpan.FromSeconds(
                 300));
 
-    await BrowserTextureRuntime.RunAsync(
-        assetPath,
-        containerToc,
-        manifestUrl,
-        chunkBaseUrl,
-        mappingsApiUrl,
-        aesApiUrl,
-        maxPreviewSize,
-        timeout.Token);
+    if (isMesh)
+    {
+        await BrowserTextureRuntime
+            .RunMeshAsync(
+                assetPath,
+                containerToc,
+                manifestUrl,
+                chunkBaseUrl,
+                mappingsApiUrl,
+                aesApiUrl,
+                timeout.Token);
+    }
+    else
+    {
+        var maxSizeArgument =
+            args.FirstOrDefault(
+                argument =>
+                    argument.StartsWith(
+                        "--resolve-texture-max-size=",
+                        StringComparison.Ordinal));
+
+        var maxPreviewSize =
+            1024;
+
+        if (
+            maxSizeArgument is not null &&
+            !int.TryParse(
+                maxSizeArgument[
+                    "--resolve-texture-max-size=".Length..],
+                out maxPreviewSize))
+        {
+            throw new ArgumentException(
+                "Invalid browser Texture max preview size.");
+        }
+
+        await BrowserTextureRuntime
+            .RunAsync(
+                assetPath,
+                containerToc,
+                manifestUrl,
+                chunkBaseUrl,
+                mappingsApiUrl,
+                aesApiUrl,
+                maxPreviewSize,
+                timeout.Token);
+    }
 
     return 0;
 }
