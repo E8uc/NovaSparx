@@ -48,9 +48,6 @@ function discoverClientStaticMeshes(
       'web/location-index'
     );
 
-  const preferredToc =
-    'pakchunk1002-windowsclient.utoc';
-
   const candidates = [];
 
   for (
@@ -118,8 +115,14 @@ function discoverClientStaticMeshes(
           .toLowerCase();
 
       if (
-        tocName !==
-          preferredToc ||
+        !/^pakchunk.+-windowsclient\.utoc$/i
+          .test(
+            tocName
+          ) ||
+        /uefn|studio|optional|ondemand/i
+          .test(
+            tocName
+          ) ||
         !/^fortnitegame\/.+\/sm_[^/]+\.uasset$/i
           .test(
             normalizedPath
@@ -129,6 +132,24 @@ function discoverClientStaticMeshes(
       }
 
       let score = 0;
+
+      if (
+        /^pakchunk0-windowsclient\.utoc$/i
+          .test(
+            tocName
+          )
+      ) {
+        score += 60;
+      }
+
+      if (
+        /^pakchunk\d+-windowsclient\.utoc$/i
+          .test(
+            tocName
+          )
+      ) {
+        score += 30;
+      }
 
       if (
         normalizedPath.includes(
@@ -184,6 +205,7 @@ function discoverClientStaticMeshes(
               '\\',
               '/'
             ),
+        tocName,
         score
       });
     }
@@ -201,11 +223,46 @@ function discoverClientStaticMeshes(
       )
   );
 
-  return candidates
-    .slice(
-      0,
-      limit
+  const selected = [];
+  const perContainer =
+    new Map();
+
+  for (
+    const candidate of
+    candidates
+  ) {
+    const count =
+      perContainer.get(
+        candidate.tocName
+      ) ||
+      0;
+
+    if (
+      count >=
+      2
+    ) {
+      continue;
+    }
+
+    selected.push(
+      candidate
     );
+
+    perContainer.set(
+      candidate.tocName,
+      count +
+      1
+    );
+
+    if (
+      selected.length >=
+      limit
+    ) {
+      break;
+    }
+  }
+
+  return selected;
 }
 
 function looksLikeRawManifest(bytes) {
@@ -1462,7 +1519,7 @@ try {
     assert.ok(
       meshCandidates.length >
         0,
-      'No Fortnite client StaticMesh candidate exists in pakchunk1002-WindowsClient.utoc'
+      'No Fortnite client StaticMesh candidate exists in the indexed WindowsClient containers'
     );
 
     const live =
