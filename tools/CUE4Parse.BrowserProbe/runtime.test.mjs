@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { gunzipSync } from 'node:zlib';
 import { chromium } from 'playwright';
 
 const LIVE_MANIFEST_ENDPOINT = 'https://export-service-new.dillyapis.com/v1/manifests';
@@ -37,6 +38,402 @@ async function fetchBounded(url, maxBytes, label) {
   const bytes = new Uint8Array(await response.arrayBuffer());
   if (bytes.byteLength > maxBytes) throw new Error(`${label} exceeded the byte budget`);
   return bytes;
+}
+
+function discoverClientStaticMeshes(
+  limit = 8
+) {
+  const root =
+    path.resolve(
+      'web/location-index'
+    );
+
+  const candidates = [];
+
+  for (
+    let shard = 0;
+    shard < 256;
+    shard++
+  ) {
+    const file =
+      path.join(
+        root,
+        shard
+          .toString(16)
+          .padStart(2, '0') +
+          '.json.gz'
+      );
+
+    if (
+      !fs.existsSync(file)
+    ) {
+      continue;
+    }
+
+    const document =
+      JSON.parse(
+        gunzipSync(
+          fs.readFileSync(file)
+        )
+          .toString(
+            'utf8'
+          )
+      );
+
+    for (
+      const [
+        assetPath,
+        toc
+      ] of
+      Object.entries(
+        document.items ||
+        {}
+      )
+    ) {
+      const normalizedPath =
+        String(
+          assetPath ||
+          ''
+        )
+          .replaceAll(
+            '\\',
+            '/'
+          )
+          .toLowerCase();
+
+      const tocName =
+        String(
+          toc ||
+          ''
+        )
+          .replaceAll(
+            '\\',
+            '/'
+          )
+          .split('/')
+          .pop()
+          .toLowerCase();
+
+      if (
+        !/^pakchunk.+-windowsclient\.utoc$/i
+          .test(
+            tocName
+          ) ||
+        /uefn|studio|optional|ondemand/i
+          .test(
+            tocName
+          ) ||
+        !/^fortnitegame\/.+\/sm_[^/]+\.uasset$/i
+          .test(
+            normalizedPath
+          )
+      ) {
+        continue;
+      }
+
+      let score = 0;
+
+      if (
+        /^pakchunk0-windowsclient\.utoc$/i
+          .test(
+            tocName
+          )
+      ) {
+        score += 60;
+      }
+
+      if (
+        /^pakchunk\d+-windowsclient\.utoc$/i
+          .test(
+            tocName
+          )
+      ) {
+        score += 30;
+      }
+
+      if (
+        normalizedPath.includes(
+          '/brcosmetics/'
+        )
+      ) {
+        score += 100;
+      }
+
+      if (
+        normalizedPath.includes(
+          '/weapons/'
+        )
+      ) {
+        score += 80;
+      }
+
+      if (
+        normalizedPath.includes(
+          '/props/'
+        )
+      ) {
+        score += 60;
+      }
+
+      if (
+        normalizedPath.includes(
+          '/items/'
+        )
+      ) {
+        score += 40;
+      }
+
+      if (
+        normalizedPath.includes(
+          '/test/'
+        ) ||
+        normalizedPath.includes(
+          '/debug/'
+        )
+      ) {
+        score -= 100;
+      }
+
+      candidates.push({
+        path:
+          normalizedPath,
+        toc:
+          String(
+            toc
+          )
+            .replaceAll(
+              '\\',
+              '/'
+            ),
+        tocName,
+        score
+      });
+    }
+  }
+
+  candidates.sort(
+    (
+      a,
+      b
+    ) =>
+      b.score -
+        a.score ||
+      a.path.localeCompare(
+        b.path
+      )
+  );
+
+  const selected = [];
+  const perContainer =
+    new Map();
+
+  for (
+    const candidate of
+    candidates
+  ) {
+    const count =
+      perContainer.get(
+        candidate.tocName
+      ) ||
+      0;
+
+    if (
+      count >=
+      2
+    ) {
+      continue;
+    }
+
+    selected.push(
+      candidate
+    );
+
+    perContainer.set(
+      candidate.tocName,
+      count +
+      1
+    );
+
+    if (
+      selected.length >=
+      limit
+    ) {
+      break;
+    }
+  }
+
+  return selected;
+}
+
+function discoverClientMaterials(
+  limit = 12
+) {
+  const root =
+    path.resolve(
+      'web/location-index'
+    );
+
+  const candidates = [];
+
+  for (
+    let shard = 0;
+    shard < 256;
+    shard++
+  ) {
+    const file =
+      path.join(
+        root,
+        shard
+          .toString(16)
+          .padStart(2, '0') +
+          '.json.gz'
+      );
+
+    if (!fs.existsSync(file)) {
+      continue;
+    }
+
+    const document =
+      JSON.parse(
+        gunzipSync(
+          fs.readFileSync(file)
+        )
+          .toString(
+            'utf8'
+          )
+      );
+
+    for (
+      const [
+        assetPath,
+        toc
+      ] of
+      Object.entries(
+        document.items ||
+        {}
+      )
+    ) {
+      const normalizedPath =
+        String(
+          assetPath ||
+          ''
+        )
+          .replaceAll(
+            '\\',
+            '/'
+          )
+          .toLowerCase();
+
+      const tocName =
+        String(
+          toc ||
+          ''
+        )
+          .replaceAll(
+            '\\',
+            '/'
+          )
+          .split('/')
+          .pop()
+          .toLowerCase();
+
+      if (
+        !/^pakchunk.+-windowsclient\.utoc$/i.test(
+          tocName
+        ) ||
+        /uefn|studio|optional|ondemand/i.test(
+          tocName
+        ) ||
+        !/\/(?:mi|m)_[^/]+\.uasset$/i.test(
+          normalizedPath
+        )
+      ) {
+        continue;
+      }
+
+      let score = 0;
+
+      if (/\/mi_[^/]+\.uasset$/i.test(normalizedPath)) {
+        score += 80;
+      }
+
+      if (normalizedPath.includes('/brcosmetics/')) {
+        score += 100;
+      }
+
+      if (normalizedPath.includes('/weapons/')) {
+        score += 80;
+      }
+
+      if (normalizedPath.includes('/props/')) {
+        score += 60;
+      }
+
+      if (normalizedPath.includes('/items/')) {
+        score += 40;
+      }
+
+      if (
+        normalizedPath.includes('/test/') ||
+        normalizedPath.includes('/debug/')
+      ) {
+        score -= 100;
+      }
+
+      candidates.push({
+        path:
+          normalizedPath,
+        toc:
+          String(toc)
+            .replaceAll(
+              '\\',
+              '/'
+            ),
+        tocName,
+        score
+      });
+    }
+  }
+
+  candidates.sort(
+    (a, b) =>
+      b.score -
+        a.score ||
+      a.path.localeCompare(
+        b.path
+      )
+  );
+
+  const selected = [];
+  const perContainer =
+    new Map();
+
+  for (const candidate of candidates) {
+    const count =
+      perContainer.get(
+        candidate.tocName
+      ) ||
+      0;
+
+    if (count >= 3) {
+      continue;
+    }
+
+    selected.push(candidate);
+    perContainer.set(
+      candidate.tocName,
+      count + 1
+    );
+
+    if (
+      selected.length >=
+      limit
+    ) {
+      break;
+    }
+  }
+
+  return selected;
 }
 
 function looksLikeRawManifest(bytes) {
@@ -1281,6 +1678,582 @@ try {
         network:
           genericRelayNetwork
       })
+    );
+  }
+
+  if (process.env.REQUIRE_ASSET_REFERENCES === '1') {
+    const meshCandidates =
+      discoverClientStaticMeshes(
+        8
+      );
+
+    assert.ok(
+      meshCandidates.length >
+        0,
+      'No Fortnite client StaticMesh candidate exists in the indexed WindowsClient containers'
+    );
+
+    const live =
+      await (
+        liveManifestPromise ||=
+          resolveRawManifest(
+            LIVE_MANIFEST_ENDPOINT
+          )
+      );
+
+    const meshLocation =
+      meshCandidates[0];
+
+    console.log(
+      'STATIC_MESH_CANDIDATES_DISCOVERED',
+      JSON.stringify(
+        meshCandidates
+      )
+    );
+
+    const relayBeforeReferences = {
+      requests:
+        relayRequests,
+      bytes:
+        relayBytes
+    };
+
+    const runReferenceWorker =
+      async meshLocation =>
+        await page.evaluate(
+        async ({
+          assetPath,
+          containerToc,
+          manifestUrl,
+          chunkBase
+        }) => {
+          return await new Promise(
+            (
+              resolve,
+              reject
+            ) => {
+              const params =
+                new URLSearchParams({
+                  test:
+                    'resolve-references-relay',
+                  path:
+                    assetPath,
+                  toc:
+                    containerToc,
+                  manifest:
+                    manifestUrl,
+                  chunkBase,
+                  mappingsApi:
+                    'https://api.fortniteapi.com/v1/mappings',
+                  aesApi:
+                    'https://export-service-new.dillyapis.com/v1/aes',
+                  relay:
+                    '/edge/range'
+                });
+
+              const worker =
+                new Worker(
+                  '/worker.js?' +
+                  params.toString(),
+                  {
+                    type:
+                      'module'
+                  }
+                );
+
+              let referenceMessage =
+                null;
+
+              const timeout =
+                setTimeout(
+                  () => {
+                    worker.terminate();
+                    reject(
+                      new Error(
+                        'StaticMesh reference worker timed out'
+                      )
+                    );
+                  },
+                  300000
+                );
+
+              const fail =
+                error => {
+                  clearTimeout(
+                    timeout
+                  );
+
+                  worker
+                    .terminate();
+
+                  reject(
+                    error instanceof
+                      Error
+                      ? error
+                      : new Error(
+                          String(
+                            error
+                          )
+                        )
+                  );
+                };
+
+              worker.onerror =
+                event =>
+                  fail(
+                    new Error(
+                      event.message ||
+                      'StaticMesh reference worker failed'
+                    )
+                  );
+
+              worker.onmessage =
+                event => {
+                  const message =
+                    event.data ||
+                    {};
+
+                  if (
+                    message.type ===
+                      'error'
+                  ) {
+                    fail(
+                      new Error(
+                        message.error ||
+                        'StaticMesh reference worker failed'
+                      )
+                    );
+
+                    return;
+                  }
+
+                  if (
+                    message.type ===
+                      'references'
+                  ) {
+                    referenceMessage = {
+                      path:
+                        String(
+                          message.path ||
+                          ''
+                        ),
+                      exportType:
+                        String(
+                          message.exportType ||
+                          ''
+                        ),
+                      references:
+                        Array.isArray(
+                          message.references
+                        )
+                          ? message.references
+                          : []
+                    };
+
+                    return;
+                  }
+
+                  if (
+                    message.type ===
+                      'done'
+                  ) {
+                    if (
+                      Number(
+                        message.exitCode
+                      ) !==
+                      0
+                    ) {
+                      fail(
+                        new Error(
+                          'StaticMesh reference worker exited with ' +
+                          message.exitCode
+                        )
+                      );
+
+                      return;
+                    }
+
+                    if (
+                      !referenceMessage
+                    ) {
+                      fail(
+                        new Error(
+                          'StaticMesh reference worker completed without references'
+                        )
+                      );
+
+                      return;
+                    }
+
+                    clearTimeout(
+                      timeout
+                    );
+
+                    worker
+                      .terminate();
+
+                    resolve(
+                      referenceMessage
+                    );
+                  }
+                };
+            }
+          );
+        },
+        {
+          assetPath:
+            meshLocation.path,
+          containerToc:
+            meshLocation.toc,
+          manifestUrl:
+            live.source,
+          chunkBase:
+            LIVE_CHUNK_BASE
+        }
+      );
+
+    let referenceResult =
+      null;
+
+    let selectedMesh =
+      null;
+
+    const candidateFailures =
+      [];
+
+    for (
+      const candidate of
+      meshCandidates
+    ) {
+      try {
+        const candidateResult =
+          await runReferenceWorker(
+            candidate
+          );
+
+        if (
+          /StaticMesh/i.test(
+            candidateResult
+              .exportType
+          ) &&
+          candidateResult
+            .references
+            .length >
+            0
+        ) {
+          referenceResult =
+            candidateResult;
+
+          selectedMesh =
+            candidate;
+
+          break;
+        }
+
+        candidateFailures.push({
+          path:
+            candidate.path,
+          exportType:
+            candidateResult
+              .exportType,
+          references:
+            candidateResult
+              .references
+              .length
+        });
+      } catch (
+        error
+      ) {
+        candidateFailures.push({
+          path:
+            candidate.path,
+          error:
+            String(
+              error?.message ||
+              error
+            )
+        });
+      }
+    }
+
+    assert.ok(
+      referenceResult &&
+      selectedMesh,
+      'No bounded Fortnite client StaticMesh candidate exposed Material PackageIds: ' +
+      JSON.stringify(
+        candidateFailures
+      )
+    );
+
+    assert.match(
+      referenceResult.exportType,
+      /StaticMesh/i,
+      'Reference runtime did not construct a StaticMesh root'
+    );
+
+    assert.ok(
+      referenceResult.references.length >
+        0,
+      'StaticMesh reference runtime returned no Material dependencies'
+    );
+
+    for (
+      const item of
+      referenceResult.references
+    ) {
+      assert.equal(
+        typeof item.slot,
+        'string'
+      );
+
+      assert.match(
+        String(
+          item.packageId ||
+          ''
+        ),
+        /^[0-9a-f]{16}$/i,
+        'StaticMesh reference runtime returned an invalid PackageId'
+      );
+    }
+
+    assert.equal(
+      new Set(
+        referenceResult.references
+          .map(
+            item =>
+              String(
+                item.packageId
+              )
+                .toLowerCase()
+          )
+      )
+        .size,
+      referenceResult
+        .references
+        .length,
+      'StaticMesh reference runtime returned duplicate Material PackageIds'
+    );
+
+    const referenceNetwork = {
+      requests:
+        relayRequests -
+        relayBeforeReferences
+          .requests,
+      bytes:
+        relayBytes -
+        relayBeforeReferences
+          .bytes
+    };
+
+    assert.ok(
+      referenceNetwork.requests >
+        0,
+      'StaticMesh reference runtime never used the bounded range relay'
+    );
+
+    assert.ok(
+      referenceNetwork.bytes >
+        0,
+      'StaticMesh reference runtime transferred no relay bytes'
+    );
+
+    result.staticMeshReferencesProven =
+      true;
+
+    result.staticMeshReferenceFixture = {
+      location:
+        selectedMesh,
+      referenceResult,
+      network:
+        referenceNetwork
+    };
+
+    console.log(
+      'STATIC_MESH_REFERENCES_PROVEN',
+      JSON.stringify(
+        result
+          .staticMeshReferenceFixture
+      )
+    );
+
+    const materialCandidates =
+      discoverClientMaterials(
+        12
+      );
+
+    assert.ok(
+      materialCandidates.length >
+        0,
+      'No Fortnite client Material candidate exists in the indexed WindowsClient containers'
+    );
+
+    console.log(
+      'MATERIAL_CANDIDATES_DISCOVERED',
+      JSON.stringify(
+        materialCandidates
+      )
+    );
+
+    const relayBeforeMaterialReferences = {
+      requests:
+        relayRequests,
+      bytes:
+        relayBytes
+    };
+
+    let materialReferenceResult =
+      null;
+
+    let selectedMaterial =
+      null;
+
+    const materialFailures =
+      [];
+
+    for (
+      const candidate of
+      materialCandidates
+    ) {
+      try {
+        const candidateResult =
+          await runReferenceWorker(
+            candidate
+          );
+
+        const textureReferences =
+          candidateResult
+            .references
+            .filter(
+              item =>
+                item?.kind ===
+                  'texture' &&
+                /^[0-9a-f]{16}$/i.test(
+                  String(
+                    item?.packageId ||
+                    ''
+                  )
+                )
+            );
+
+        if (
+          /Material/i.test(
+            candidateResult
+              .exportType
+          ) &&
+          textureReferences.length >
+            0
+        ) {
+          materialReferenceResult = {
+            ...candidateResult,
+            textureReferences
+          };
+
+          selectedMaterial =
+            candidate;
+
+          break;
+        }
+
+        materialFailures.push({
+          path:
+            candidate.path,
+          exportType:
+            candidateResult
+              .exportType,
+          references:
+            candidateResult
+              .references
+        });
+      } catch (
+        error
+      ) {
+        materialFailures.push({
+          path:
+            candidate.path,
+          error:
+            String(
+              error?.message ||
+              error
+            )
+        });
+      }
+    }
+
+    assert.ok(
+      materialReferenceResult &&
+      selectedMaterial,
+      'No bounded Fortnite client Material candidate exposed Texture PackageIds: ' +
+      JSON.stringify(
+        materialFailures
+      )
+    );
+
+    for (
+      const item of
+      materialReferenceResult
+        .textureReferences
+    ) {
+      assert.equal(
+        item.kind,
+        'texture'
+      );
+
+      assert.equal(
+        typeof item.slot,
+        'string'
+      );
+
+      assert.match(
+        String(
+          item.packageId ||
+          ''
+        ),
+        /^[0-9a-f]{16}$/i,
+        'Material reference runtime returned an invalid Texture PackageId'
+      );
+    }
+
+    const materialReferenceNetwork = {
+      requests:
+        relayRequests -
+        relayBeforeMaterialReferences
+          .requests,
+      bytes:
+        relayBytes -
+        relayBeforeMaterialReferences
+          .bytes
+    };
+
+    assert.ok(
+      materialReferenceNetwork.requests >
+        0,
+      'Material reference runtime never used the bounded range relay'
+    );
+
+    assert.ok(
+      materialReferenceNetwork.bytes >
+        0,
+      'Material reference runtime transferred no relay bytes'
+    );
+
+    result.materialTextureReferencesProven =
+      true;
+
+    result.materialTextureReferenceFixture = {
+      location:
+        selectedMaterial,
+      referenceResult:
+        materialReferenceResult,
+      network:
+        materialReferenceNetwork
+    };
+
+    console.log(
+      'MATERIAL_TEXTURE_REFERENCES_PROVEN',
+      JSON.stringify(
+        result
+          .materialTextureReferenceFixture
+      )
     );
   }
 

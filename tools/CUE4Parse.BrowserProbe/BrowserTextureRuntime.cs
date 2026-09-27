@@ -5,6 +5,10 @@ using CUE4Parse.Encryption.Aes;
 using CUE4Parse.FileProvider;
 using CUE4Parse.UE4.Assets;
 using CUE4Parse.UE4.Assets.Exports.Texture;
+using CUE4Parse.UE4.Assets.Exports.StaticMesh;
+using CUE4Parse.UE4.Assets.Exports.Material;
+using CUE4Parse.UE4.Assets.Objects;
+using CUE4Parse.UE4.Objects.UObject;
 using CUE4Parse.UE4.IO;
 using CUE4Parse.UE4.IO.Objects;
 using CUE4Parse.UE4.Readers;
@@ -21,7 +25,8 @@ internal static class BrowserTextureRuntime
     private const int MaxAesBytes = 2 * 1024 * 1024;
     private const int MaxMappingsBytes = 32 * 1024 * 1024;
     private const int MaxMappingsExpandedBytes = 48 * 1024 * 1024;
-    private const int MaxTocBytes = 2 * 1024 * 1024;
+    private const int MaxGlobalTocBytes = 2 * 1024 * 1024;
+    private const int MaxTargetTocBytes = 32 * 1024 * 1024;
     private const int MaxBlockBytes = 4 * 1024 * 1024;
     private const long MaxSparseBytes = 64L * 1024 * 1024;
     private const int DefaultPreviewSize = 1024;
@@ -30,7 +35,7 @@ internal static class BrowserTextureRuntime
     [DynamicDependency(
         DynamicallyAccessedMemberTypes.PublicParameterlessConstructor,
         typeof(UTexture2D))]
-    public static async Task RunAsync(
+    public static Task RunAsync(
         string assetPath,
         string containerToc,
         string manifestUrl,
@@ -38,6 +43,61 @@ internal static class BrowserTextureRuntime
         string mappingsApiUrl,
         string aesApiUrl,
         int maxPreviewSize,
+        CancellationToken cancellationToken)
+        => RunCoreAsync(
+            assetPath,
+            containerToc,
+            manifestUrl,
+            chunkBaseUrl,
+            mappingsApiUrl,
+            aesApiUrl,
+            maxPreviewSize,
+            referencesOnly: false,
+            cancellationToken);
+
+    [DynamicDependency(
+        DynamicallyAccessedMemberTypes.PublicParameterlessConstructor,
+        typeof(UStaticMesh))]
+    [DynamicDependency(
+        DynamicallyAccessedMemberTypes.PublicParameterlessConstructor,
+        typeof(UMaterial))]
+    [DynamicDependency(
+        DynamicallyAccessedMemberTypes.PublicParameterlessConstructor,
+        typeof(UMaterialInstance))]
+    [DynamicDependency(
+        DynamicallyAccessedMemberTypes.PublicParameterlessConstructor,
+        typeof(UMaterialInstanceConstant))]
+    public static Task RunReferencesAsync(
+        string assetPath,
+        string containerToc,
+        string manifestUrl,
+        string chunkBaseUrl,
+        string mappingsApiUrl,
+        string aesApiUrl,
+        CancellationToken cancellationToken)
+        => RunCoreAsync(
+            assetPath,
+            containerToc,
+            manifestUrl,
+            chunkBaseUrl,
+            mappingsApiUrl,
+            aesApiUrl,
+            DefaultPreviewSize,
+            referencesOnly: true,
+            cancellationToken);
+
+    [DynamicDependency(
+        DynamicallyAccessedMemberTypes.PublicParameterlessConstructor,
+        typeof(UTexture2D))]
+    private static async Task RunCoreAsync(
+        string assetPath,
+        string containerToc,
+        string manifestUrl,
+        string chunkBaseUrl,
+        string mappingsApiUrl,
+        string aesApiUrl,
+        int maxPreviewSize,
+        bool referencesOnly,
         CancellationToken cancellationToken)
     {
         if (!OperatingSystem.IsBrowser())
@@ -63,7 +123,7 @@ internal static class BrowserTextureRuntime
                 StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidDataException(
-                "NovaSparx Texture runtime accepts exact .uasset Texture paths only.");
+                "NovaSparx browser runtime accepts exact .uasset asset paths only.");
         }
 
         if (string.IsNullOrWhiteSpace(cleanToc) ||
@@ -216,11 +276,30 @@ internal static class BrowserTextureRuntime
                 manifest,
                 cleanToc);
 
+        if (
+            globalTocFile.FileSize >
+                MaxGlobalTocBytes)
+        {
+            throw new InvalidDataException(
+                $"global.utoc is {globalTocFile.FileSize} bytes; browser budget is {MaxGlobalTocBytes} bytes.");
+        }
+
+        if (
+            targetTocFile.FileSize >
+                MaxTargetTocBytes)
+        {
+            throw new InvalidDataException(
+                $"{targetTocFile.FileName} is {targetTocFile.FileSize} bytes; browser target TOC budget is {MaxTargetTocBytes} bytes.");
+        }
+
+        Console.WriteLine(
+            $"RUNTIME_TOC_BUDGET|global={globalTocFile.FileSize}|target={targetTocFile.FileName}|targetBytes={targetTocFile.FileSize}|targetBudget={MaxTargetTocBytes}");
+
         var globalToc =
             await ReadFileAsync(
                 globalTocFile
                     .GetStream(),
-                MaxTocBytes,
+                MaxGlobalTocBytes,
                 "global.utoc",
                 cancellationToken);
 
@@ -228,7 +307,7 @@ internal static class BrowserTextureRuntime
             await ReadFileAsync(
                 targetTocFile
                     .GetStream(),
-                MaxTocBytes,
+                MaxTargetTocBytes,
                 targetTocFile.FileName,
                 cancellationToken);
 
@@ -480,16 +559,54 @@ internal static class BrowserTextureRuntime
             new BrowserMemoryMappings(
                 mappingBytes);
 
-        ObjectTypeRegistry.RegisterClass(
-            "Texture2D",
-            typeof(UTexture2D));
-
-        if (Activator.CreateInstance(
-                typeof(UTexture2D))
-            is not UTexture2D)
+        if (referencesOnly)
         {
-            throw new InvalidOperationException(
-                "Texture2D constructor is unavailable after browser trimming.");
+            // Reference resolution only needs the serialized Unreal property
+            // bag. Mapping heavy visual classes to the base UObject keeps
+            // their real Class metadata while avoiding RenderData/BulkData
+            // custom deserializers that are irrelevant to Layer 8 image
+            // association.
+            foreach (
+                var serializedName in
+                new[]
+                {
+                    "StaticMesh",
+                    "SkeletalMesh",
+                    "Material",
+                    "MaterialInstance",
+                    "MaterialInstanceConstant"
+                })
+            {
+                ObjectTypeRegistry.RegisterClass(
+                    serializedName,
+                    typeof(
+                        CUE4Parse.UE4.Assets.Exports.UObject));
+            }
+
+            if (
+                Activator.CreateInstance(
+                    typeof(
+                        CUE4Parse.UE4.Assets.Exports.UObject))
+                is not
+                    CUE4Parse.UE4.Assets.Exports.UObject)
+            {
+                throw new InvalidOperationException(
+                    "UObject constructor is unavailable after browser trimming.");
+            }
+        }
+        else
+        {
+            ObjectTypeRegistry.RegisterClass(
+                "Texture2D",
+                typeof(UTexture2D));
+
+            if (Activator.CreateInstance(
+                    typeof(UTexture2D))
+                is not UTexture2D)
+            {
+                throw new InvalidOperationException(
+                    "Texture2D constructor is unavailable after browser trimming.");
+            }
         }
 
         CUE4Parse.Globals
@@ -507,12 +624,56 @@ internal static class BrowserTextureRuntime
             Path.GetFileNameWithoutExtension(
                 canonicalPath);
 
-        var rootObject =
+        var targetPackage =
             provider
                 .LoadPackage(
-                    targetEntry)
+                    targetEntry);
+
+        var rootObject =
+            targetPackage
                 .GetExport(
                     objectName);
+
+        if (referencesOnly)
+        {
+            if (targetPackage is not IoPackage ioPackage)
+            {
+                throw new InvalidDataException(
+                    "Layer 8 reference resolution requires an IoStore package.");
+            }
+
+            var references =
+                ResolvePackageReferences(
+                    rootObject,
+                    ioPackage,
+                    targetReader,
+                    targetEntry);
+
+            var referenceSparseBytes =
+                sparse.Values
+                    .Sum(
+                        backing =>
+                            backing.StoredBytes);
+
+            if (referenceSparseBytes <= 0 ||
+                referenceSparseBytes >
+                    MaxSparseBytes)
+            {
+                throw new InvalidDataException(
+                    $"The sparse IoStore working set is outside the browser memory budget: {referenceSparseBytes} bytes.");
+            }
+
+            Console.WriteLine(
+                $"RUNTIME_REFERENCES_BROWSER_OK|{canonicalPath}|{rootObject.ExportType}|references={references.Count}|sparse={referenceSparseBytes}");
+
+            AssetReferenceProbe.Emit(
+                canonicalPath,
+                rootObject.ExportType,
+                JsonSerializer.Serialize(
+                    references));
+
+            return;
+        }
 
         if (rootObject is not UTexture2D texture)
         {
@@ -599,6 +760,336 @@ internal static class BrowserTextureRuntime
             Convert.ToBase64String(
                 rgba),
             canonicalPath);
+    }
+
+    private sealed record PackageReference(
+        string Kind,
+        string Slot,
+        string PackageId);
+
+    private static List<PackageReference>
+        ResolvePackageReferences(
+            CUE4Parse.UE4.Assets.Exports.UObject rootObject,
+            IoPackage package,
+            IoStoreReader reader,
+            FIoStoreEntry targetEntry)
+    {
+        var indices =
+            new List<(
+                string Kind,
+                string Slot,
+                FPackageIndex? Reference)>();
+
+        void Add(
+            string kind,
+            string slot,
+            FPackageIndex? reference)
+        {
+            if (
+                reference is null ||
+                reference.IsNull)
+            {
+                return;
+            }
+
+            indices.Add(
+                (
+                    kind,
+                    slot,
+                    reference
+                ));
+        }
+
+        // StaticMesh/Skeletal-style material arrays. FStaticMaterial is stable
+        // across the verified release and current master; fallback structs keep
+        // the resolver tolerant of mapped Fortnite variants.
+        if (rootObject.TryGetValue(
+                out FStaticMaterial[] staticMaterials,
+                "StaticMaterials"))
+        {
+            for (
+                var index = 0;
+                index <
+                    staticMaterials.Length;
+                index++)
+            {
+                var material =
+                    staticMaterials[
+                        index];
+
+                Add(
+                    "material",
+                    string.IsNullOrWhiteSpace(
+                        material
+                            .MaterialSlotName
+                            .Text)
+                        ? $"material[{index}]"
+                        : material
+                            .MaterialSlotName
+                            .Text,
+                    material
+                        .MaterialInterface);
+            }
+        }
+
+        foreach (
+            var propertyName in
+            new[]
+            {
+                "StaticMaterials",
+                "Materials"
+            })
+        {
+            if (!rootObject.TryGetValue(
+                    out FStructFallback[] fallbackMaterials,
+                    propertyName))
+            {
+                continue;
+            }
+
+            for (
+                var index = 0;
+                index <
+                    fallbackMaterials.Length;
+                index++)
+            {
+                var fallback =
+                    fallbackMaterials[
+                        index];
+
+                var slot =
+                    fallback
+                        .GetOrDefault<
+                            FName>(
+                            "MaterialSlotName",
+                            new FName(
+                                "None"))
+                        .Text;
+
+                Add(
+                    "material",
+                    string.IsNullOrWhiteSpace(
+                        slot) ||
+                    slot.Equals(
+                        "None",
+                        StringComparison.OrdinalIgnoreCase)
+                        ? $"material[{index}]"
+                        : slot,
+                    fallback
+                        .GetOrDefault<
+                            FPackageIndex?>(
+                            "MaterialInterface"));
+            }
+        }
+
+        // MaterialInstanceConstant changed public CLR property types between
+        // CUE4Parse 1.2.2.202609 and current master. Read the serialized
+        // property bag instead: its Unreal ObjectProperty remains FPackageIndex
+        // on both versions.
+        if (rootObject.TryGetValue(
+                out FStructFallback[] textureParameters,
+                "TextureParameterValues"))
+        {
+            for (
+                var index = 0;
+                index <
+                    textureParameters.Length;
+                index++)
+            {
+                var parameter =
+                    textureParameters[
+                        index];
+
+                var name =
+                    parameter
+                        .GetOrDefault<
+                            FName>(
+                            "ParameterName",
+                            new FName(
+                                "None"))
+                        .Text;
+
+                Add(
+                    "texture",
+                    string.IsNullOrWhiteSpace(
+                        name) ||
+                    name.Equals(
+                        "None",
+                        StringComparison.OrdinalIgnoreCase)
+                        ? $"texture[{index}]"
+                        : name,
+                    parameter
+                        .GetOrDefault<
+                            FPackageIndex?>(
+                            "ParameterValue"));
+            }
+        }
+
+        if (rootObject.TryGetValue(
+                out FPackageIndex parent,
+                "Parent"))
+        {
+            Add(
+                "parent-material",
+                "parent",
+                parent);
+        }
+
+        // Some mapped material variants expose this as a regular property.
+        // Base UMaterial versions that serialize it outside the property bag
+        // simply skip this path; parent/instance textures remain unaffected.
+        if (rootObject.TryGetValue(
+                out FPackageIndex[] referencedTextures,
+                "ReferencedTextures"))
+        {
+            for (
+                var index = 0;
+                index <
+                    referencedTextures.Length;
+                index++)
+            {
+                Add(
+                    "texture",
+                    $"texture[{index}]",
+                    referencedTextures[
+                        index]);
+            }
+        }
+
+        if (indices.Count == 0)
+        {
+            return [];
+        }
+
+        var header =
+            reader.ContainerHeader
+            ?? throw new InvalidDataException(
+                "The target IoStore container header is unavailable.");
+
+        var rootPackageId =
+            targetEntry
+                .ChunkId
+                .AsPackageId();
+
+        var storeIndex =
+            Array.IndexOf(
+                header.PackageIds,
+                rootPackageId);
+
+        if (storeIndex < 0 ||
+            storeIndex >=
+                header.StoreEntries
+                    .Length)
+        {
+            throw new InvalidDataException(
+                "The root package is missing from its IoStore container header.");
+        }
+
+        var importedPackages =
+            header.StoreEntries[
+                storeIndex]
+                .ImportedPackages
+            ?? [];
+
+        var output =
+            new List<
+                PackageReference>();
+
+        var seen =
+            new HashSet<string>(
+                StringComparer.OrdinalIgnoreCase);
+
+        foreach (
+            var (
+                kind,
+                slot,
+                reference) in
+            indices)
+        {
+            if (reference is null ||
+                reference.IsNull)
+            {
+                continue;
+            }
+
+            ulong dependencyId;
+
+            if (reference.IsExport)
+            {
+                dependencyId =
+                    rootPackageId.id;
+            }
+            else
+            {
+                if (!reference.IsImport)
+                {
+                    continue;
+                }
+
+                var importIndex =
+                    -reference.Index -
+                    1;
+
+                if (importIndex < 0 ||
+                    importIndex >=
+                        package.ImportMap
+                            .Length)
+                {
+                    continue;
+                }
+
+                var objectIndex =
+                    package.ImportMap[
+                        importIndex];
+
+                if (!objectIndex.IsPackageImport)
+                {
+                    continue;
+                }
+
+                var packageReference =
+                    objectIndex
+                        .AsPackageImportRef;
+
+                if (packageReference
+                        .ImportedPackageIndex >=
+                    importedPackages
+                        .Length)
+                {
+                    continue;
+                }
+
+                dependencyId =
+                    importedPackages[
+                        packageReference
+                            .ImportedPackageIndex]
+                        .id;
+            }
+
+            var packageId =
+                dependencyId
+                    .ToString(
+                        "x16");
+
+            var identity =
+                kind +
+                "|" +
+                packageId;
+
+            if (!seen.Add(
+                    identity))
+            {
+                continue;
+            }
+
+            output.Add(
+                new PackageReference(
+                    kind,
+                    slot,
+                    packageId));
+        }
+
+        return output;
     }
 
     private static int SelectPreviewMip(
