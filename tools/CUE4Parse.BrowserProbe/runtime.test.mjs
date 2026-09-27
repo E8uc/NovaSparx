@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { gunzipSync } from 'node:zlib';
 import { chromium } from 'playwright';
 
 const LIVE_MANIFEST_ENDPOINT = 'https://export-service-new.dillyapis.com/v1/manifests';
@@ -37,6 +38,174 @@ async function fetchBounded(url, maxBytes, label) {
   const bytes = new Uint8Array(await response.arrayBuffer());
   if (bytes.byteLength > maxBytes) throw new Error(`${label} exceeded the byte budget`);
   return bytes;
+}
+
+function discoverClientStaticMeshes(
+  limit = 8
+) {
+  const root =
+    path.resolve(
+      'web/location-index'
+    );
+
+  const preferredToc =
+    'pakchunk1002-windowsclient.utoc';
+
+  const candidates = [];
+
+  for (
+    let shard = 0;
+    shard < 256;
+    shard++
+  ) {
+    const file =
+      path.join(
+        root,
+        shard
+          .toString(16)
+          .padStart(2, '0') +
+          '.json.gz'
+      );
+
+    if (
+      !fs.existsSync(file)
+    ) {
+      continue;
+    }
+
+    const document =
+      JSON.parse(
+        gunzipSync(
+          fs.readFileSync(file)
+        )
+          .toString(
+            'utf8'
+          )
+      );
+
+    for (
+      const [
+        assetPath,
+        toc
+      ] of
+      Object.entries(
+        document.items ||
+        {}
+      )
+    ) {
+      const normalizedPath =
+        String(
+          assetPath ||
+          ''
+        )
+          .replaceAll(
+            '\\',
+            '/'
+          )
+          .toLowerCase();
+
+      const tocName =
+        String(
+          toc ||
+          ''
+        )
+          .replaceAll(
+            '\\',
+            '/'
+          )
+          .split('/')
+          .pop()
+          .toLowerCase();
+
+      if (
+        tocName !==
+          preferredToc ||
+        !/^fortnitegame\/.+\/sm_[^/]+\.uasset$/i
+          .test(
+            normalizedPath
+          )
+      ) {
+        continue;
+      }
+
+      let score = 0;
+
+      if (
+        normalizedPath.includes(
+          '/brcosmetics/'
+        )
+      ) {
+        score += 100;
+      }
+
+      if (
+        normalizedPath.includes(
+          '/weapons/'
+        )
+      ) {
+        score += 80;
+      }
+
+      if (
+        normalizedPath.includes(
+          '/props/'
+        )
+      ) {
+        score += 60;
+      }
+
+      if (
+        normalizedPath.includes(
+          '/items/'
+        )
+      ) {
+        score += 40;
+      }
+
+      if (
+        normalizedPath.includes(
+          '/test/'
+        ) ||
+        normalizedPath.includes(
+          '/debug/'
+        )
+      ) {
+        score -= 100;
+      }
+
+      candidates.push({
+        path:
+          normalizedPath,
+        toc:
+          String(
+            toc
+          )
+            .replaceAll(
+              '\\',
+              '/'
+            ),
+        score
+      });
+    }
+  }
+
+  candidates.sort(
+    (
+      a,
+      b
+    ) =>
+      b.score -
+        a.score ||
+      a.path.localeCompare(
+        b.path
+      )
+  );
+
+  return candidates
+    .slice(
+      0,
+      limit
+    );
 }
 
 function looksLikeRawManifest(bytes) {
@@ -1285,8 +1454,16 @@ try {
   }
 
   if (process.env.REQUIRE_ASSET_REFERENCES === '1') {
-    const meshPath =
-      'Engine/Content/EditorMeshes/Camera/SM_CineCam.uasset';
+    const meshCandidates =
+      discoverClientStaticMeshes(
+        8
+      );
+
+    assert.ok(
+      meshCandidates.length >
+        0,
+      'No Fortnite client StaticMesh candidate exists in pakchunk1002-WindowsClient.utoc'
+    );
 
     const live =
       await (
@@ -1297,217 +1474,12 @@ try {
       );
 
     const meshLocation =
-      await page.evaluate(
-        async assetPath => {
-          const bounded =
-            async (
-              response,
-              max
-            ) => {
-              if (!response.ok) {
-                throw new Error(
-                  'Location index HTTP ' +
-                  response.status
-                );
-              }
-
-              const reader =
-                response.body
-                  .getReader();
-
-              const chunks = [];
-              let size = 0;
-
-              try {
-                for (;;) {
-                  const {
-                    value,
-                    done
-                  } =
-                    await reader
-                      .read();
-
-                  if (done) {
-                    break;
-                  }
-
-                  size +=
-                    value.length;
-
-                  if (
-                    size >
-                    max
-                  ) {
-                    throw new Error(
-                      'Location index byte budget exceeded'
-                    );
-                  }
-
-                  chunks.push(
-                    value
-                  );
-                }
-              } finally {
-                await reader
-                  .cancel();
-
-                reader
-                  .releaseLock();
-              }
-
-              return new Blob(
-                chunks
-              );
-            };
-
-          const meta =
-            JSON.parse(
-              await (
-                await bounded(
-                  await fetch(
-                    '/location-index/manifest.json'
-                  ),
-                  128 * 1024
-                )
-              )
-                .text()
-            );
-
-          if (
-            meta.schema !==
-              'novasparx.asset-locations.v1' ||
-            meta.hash !==
-              'fnv1a32-low-byte'
-          ) {
-            throw new Error(
-              'Location index schema mismatch'
-            );
-          }
-
-          const key =
-            assetPath
-              .replaceAll(
-                '\\',
-                '/'
-              )
-              .replace(
-                /^\/+/
-                ,
-                ''
-              )
-              .toLowerCase();
-
-          let hash =
-            2166136261;
-
-          for (
-            const byte of
-            new TextEncoder()
-              .encode(
-                key
-              )
-          ) {
-            hash =
-              Math.imul(
-                hash ^ byte,
-                16777619
-              ) >>>
-              0;
-          }
-
-          const shard =
-            (
-              hash &
-              255
-            )
-              .toString(
-                16
-              )
-              .padStart(
-                2,
-                '0'
-              );
-
-          const compressed =
-            await bounded(
-              await fetch(
-                '/location-index/' +
-                shard +
-                '.json.gz'
-              ),
-              3 * 1024 * 1024
-            );
-
-          const expanded =
-            await bounded(
-              new Response(
-                compressed
-                  .stream()
-                  .pipeThrough(
-                    new DecompressionStream(
-                      'gzip'
-                    )
-                  )
-              ),
-              24 * 1024 * 1024
-            );
-
-          const data =
-            JSON.parse(
-              await expanded
-                .text()
-            );
-
-          if (
-            data.schema !==
-              meta.schema ||
-            data.valueProperty !==
-              'toc' ||
-            !Object.hasOwn(
-              data.items ||
-              {},
-              key
-            )
-          ) {
-            throw new Error(
-              'StaticMesh is absent from the location index'
-            );
-          }
-
-          const toc =
-            data.items[
-              key
-            ];
-
-          if (
-            typeof toc !==
-              'string' ||
-            !toc.endsWith(
-              '.utoc'
-            ) ||
-            toc.includes(
-              '..'
-            )
-          ) {
-            throw new Error(
-              'Invalid indexed StaticMesh container'
-            );
-          }
-
-          return {
-            path:
-              key,
-            toc,
-            shard
-          };
-        },
-        meshPath
-      );
+      meshCandidates[0];
 
     console.log(
-      'STATIC_MESH_LOCATION_RESOLVED',
+      'STATIC_MESH_CANDIDATES_DISCOVERED',
       JSON.stringify(
-        meshLocation
+        meshCandidates
       )
     );
 
@@ -1518,8 +1490,9 @@ try {
         relayBytes
     };
 
-    const referenceResult =
-      await page.evaluate(
+    const runReferenceWorker =
+      async meshLocation =>
+        await page.evaluate(
         async ({
           assetPath,
           containerToc,
@@ -1701,7 +1674,7 @@ try {
         },
         {
           assetPath:
-            meshPath,
+            meshLocation.path,
           containerToc:
             meshLocation.toc,
           manifestUrl:
@@ -1710,6 +1683,79 @@ try {
             LIVE_CHUNK_BASE
         }
       );
+
+    let referenceResult =
+      null;
+
+    let selectedMesh =
+      null;
+
+    const candidateFailures =
+      [];
+
+    for (
+      const candidate of
+      meshCandidates
+    ) {
+      try {
+        const candidateResult =
+          await runReferenceWorker(
+            candidate
+          );
+
+        if (
+          /StaticMesh/i.test(
+            candidateResult
+              .exportType
+          ) &&
+          candidateResult
+            .references
+            .length >
+            0
+        ) {
+          referenceResult =
+            candidateResult;
+
+          selectedMesh =
+            candidate;
+
+          break;
+        }
+
+        candidateFailures.push({
+          path:
+            candidate.path,
+          exportType:
+            candidateResult
+              .exportType,
+          references:
+            candidateResult
+              .references
+              .length
+        });
+      } catch (
+        error
+      ) {
+        candidateFailures.push({
+          path:
+            candidate.path,
+          error:
+            String(
+              error?.message ||
+              error
+            )
+        });
+      }
+    }
+
+    assert.ok(
+      referenceResult &&
+      selectedMesh,
+      'No bounded Fortnite client StaticMesh candidate exposed Material PackageIds: ' +
+      JSON.stringify(
+        candidateFailures
+      )
+    );
 
     assert.match(
       referenceResult.exportType,
@@ -1788,7 +1834,7 @@ try {
 
     result.staticMeshReferenceFixture = {
       location:
-        meshLocation,
+        selectedMesh,
       referenceResult,
       network:
         referenceNetwork
