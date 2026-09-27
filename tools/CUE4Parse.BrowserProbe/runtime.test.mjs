@@ -265,6 +265,177 @@ function discoverClientStaticMeshes(
   return selected;
 }
 
+function discoverClientMaterials(
+  limit = 12
+) {
+  const root =
+    path.resolve(
+      'web/location-index'
+    );
+
+  const candidates = [];
+
+  for (
+    let shard = 0;
+    shard < 256;
+    shard++
+  ) {
+    const file =
+      path.join(
+        root,
+        shard
+          .toString(16)
+          .padStart(2, '0') +
+          '.json.gz'
+      );
+
+    if (!fs.existsSync(file)) {
+      continue;
+    }
+
+    const document =
+      JSON.parse(
+        gunzipSync(
+          fs.readFileSync(file)
+        )
+          .toString(
+            'utf8'
+          )
+      );
+
+    for (
+      const [
+        assetPath,
+        toc
+      ] of
+      Object.entries(
+        document.items ||
+        {}
+      )
+    ) {
+      const normalizedPath =
+        String(
+          assetPath ||
+          ''
+        )
+          .replaceAll(
+            '\\',
+            '/'
+          )
+          .toLowerCase();
+
+      const tocName =
+        String(
+          toc ||
+          ''
+        )
+          .replaceAll(
+            '\\',
+            '/'
+          )
+          .split('/')
+          .pop()
+          .toLowerCase();
+
+      if (
+        !/^pakchunk.+-windowsclient\.utoc$/i.test(
+          tocName
+        ) ||
+        /uefn|studio|optional|ondemand/i.test(
+          tocName
+        ) ||
+        !/\/(?:mi|m)_[^/]+\.uasset$/i.test(
+          normalizedPath
+        )
+      ) {
+        continue;
+      }
+
+      let score = 0;
+
+      if (/\/mi_[^/]+\.uasset$/i.test(normalizedPath)) {
+        score += 80;
+      }
+
+      if (normalizedPath.includes('/brcosmetics/')) {
+        score += 100;
+      }
+
+      if (normalizedPath.includes('/weapons/')) {
+        score += 80;
+      }
+
+      if (normalizedPath.includes('/props/')) {
+        score += 60;
+      }
+
+      if (normalizedPath.includes('/items/')) {
+        score += 40;
+      }
+
+      if (
+        normalizedPath.includes('/test/') ||
+        normalizedPath.includes('/debug/')
+      ) {
+        score -= 100;
+      }
+
+      candidates.push({
+        path:
+          normalizedPath,
+        toc:
+          String(toc)
+            .replaceAll(
+              '\\',
+              '/'
+            ),
+        tocName,
+        score
+      });
+    }
+  }
+
+  candidates.sort(
+    (a, b) =>
+      b.score -
+        a.score ||
+      a.path.localeCompare(
+        b.path
+      )
+  );
+
+  const selected = [];
+  const perContainer =
+    new Map();
+
+  for (const candidate of candidates) {
+    const count =
+      perContainer.get(
+        candidate.tocName
+      ) ||
+      0;
+
+    if (count >= 3) {
+      continue;
+    }
+
+    selected.push(candidate);
+    perContainer.set(
+      candidate.tocName,
+      count + 1
+    );
+
+    if (
+      selected.length >=
+      limit
+    ) {
+      break;
+    }
+  }
+
+  return selected;
+}
+
 function looksLikeRawManifest(bytes) {
   if (bytes.byteLength < 16) return false;
   for (const value of bytes) {
@@ -1902,6 +2073,186 @@ try {
       JSON.stringify(
         result
           .staticMeshReferenceFixture
+      )
+    );
+
+    const materialCandidates =
+      discoverClientMaterials(
+        12
+      );
+
+    assert.ok(
+      materialCandidates.length >
+        0,
+      'No Fortnite client Material candidate exists in the indexed WindowsClient containers'
+    );
+
+    console.log(
+      'MATERIAL_CANDIDATES_DISCOVERED',
+      JSON.stringify(
+        materialCandidates
+      )
+    );
+
+    const relayBeforeMaterialReferences = {
+      requests:
+        relayRequests,
+      bytes:
+        relayBytes
+    };
+
+    let materialReferenceResult =
+      null;
+
+    let selectedMaterial =
+      null;
+
+    const materialFailures =
+      [];
+
+    for (
+      const candidate of
+      materialCandidates
+    ) {
+      try {
+        const candidateResult =
+          await runReferenceWorker(
+            candidate
+          );
+
+        const textureReferences =
+          candidateResult
+            .references
+            .filter(
+              item =>
+                item?.kind ===
+                  'texture' &&
+                /^[0-9a-f]{16}$/i.test(
+                  String(
+                    item?.packageId ||
+                    ''
+                  )
+                )
+            );
+
+        if (
+          /Material/i.test(
+            candidateResult
+              .exportType
+          ) &&
+          textureReferences.length >
+            0
+        ) {
+          materialReferenceResult = {
+            ...candidateResult,
+            textureReferences
+          };
+
+          selectedMaterial =
+            candidate;
+
+          break;
+        }
+
+        materialFailures.push({
+          path:
+            candidate.path,
+          exportType:
+            candidateResult
+              .exportType,
+          references:
+            candidateResult
+              .references
+        });
+      } catch (
+        error
+      ) {
+        materialFailures.push({
+          path:
+            candidate.path,
+          error:
+            String(
+              error?.message ||
+              error
+            )
+        });
+      }
+    }
+
+    assert.ok(
+      materialReferenceResult &&
+      selectedMaterial,
+      'No bounded Fortnite client Material candidate exposed Texture PackageIds: ' +
+      JSON.stringify(
+        materialFailures
+      )
+    );
+
+    for (
+      const item of
+      materialReferenceResult
+        .textureReferences
+    ) {
+      assert.equal(
+        item.kind,
+        'texture'
+      );
+
+      assert.equal(
+        typeof item.slot,
+        'string'
+      );
+
+      assert.match(
+        String(
+          item.packageId ||
+          ''
+        ),
+        /^[0-9a-f]{16}$/i,
+        'Material reference runtime returned an invalid Texture PackageId'
+      );
+    }
+
+    const materialReferenceNetwork = {
+      requests:
+        relayRequests -
+        relayBeforeMaterialReferences
+          .requests,
+      bytes:
+        relayBytes -
+        relayBeforeMaterialReferences
+          .bytes
+    };
+
+    assert.ok(
+      materialReferenceNetwork.requests >
+        0,
+      'Material reference runtime never used the bounded range relay'
+    );
+
+    assert.ok(
+      materialReferenceNetwork.bytes >
+        0,
+      'Material reference runtime transferred no relay bytes'
+    );
+
+    result.materialTextureReferencesProven =
+      true;
+
+    result.materialTextureReferenceFixture = {
+      location:
+        selectedMaterial,
+      referenceResult:
+        materialReferenceResult,
+      network:
+        materialReferenceNetwork
+    };
+
+    console.log(
+      'MATERIAL_TEXTURE_REFERENCES_PROVEN',
+      JSON.stringify(
+        result
+          .materialTextureReferenceFixture
       )
     );
   }
