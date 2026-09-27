@@ -5,6 +5,7 @@ using CUE4Parse.Encryption.Aes;
 using CUE4Parse.FileProvider;
 using CUE4Parse.UE4.Assets;
 using CUE4Parse.UE4.Assets.Exports.Texture;
+using CUE4Parse.UE4.Assets.Exports.StaticMesh;
 using CUE4Parse.UE4.IO;
 using CUE4Parse.UE4.IO.Objects;
 using CUE4Parse.UE4.Readers;
@@ -30,6 +31,9 @@ internal static class BrowserTextureRuntime
     [DynamicDependency(
         DynamicallyAccessedMemberTypes.PublicParameterlessConstructor,
         typeof(UTexture2D))]
+    [DynamicDependency(
+        DynamicallyAccessedMemberTypes.PublicParameterlessConstructor,
+        typeof(UStaticMesh))]
     public static async Task RunAsync(
         string assetPath,
         string containerToc,
@@ -38,7 +42,8 @@ internal static class BrowserTextureRuntime
         string mappingsApiUrl,
         string aesApiUrl,
         int maxPreviewSize,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool resolveMeshMaterials = false)
     {
         if (!OperatingSystem.IsBrowser())
             throw new PlatformNotSupportedException(
@@ -507,12 +512,156 @@ internal static class BrowserTextureRuntime
             Path.GetFileNameWithoutExtension(
                 canonicalPath);
 
-        var rootObject =
+        var rootPackage =
             provider
                 .LoadPackage(
-                    targetEntry)
+                    targetEntry);
+
+        var rootObject =
+            rootPackage
                 .GetExport(
                     objectName);
+
+        if (resolveMeshMaterials)
+        {
+            if (rootObject is not UStaticMesh mesh)
+            {
+                throw new InvalidDataException(
+                    $"The exact package root is {rootObject.GetType().Name}, export type {rootObject.ExportType}; expected UStaticMesh.");
+            }
+
+            if (rootPackage is not IoPackage ioPackage)
+            {
+                throw new InvalidDataException(
+                    "The StaticMesh root package is not an IoStore package.");
+            }
+
+            var header =
+                targetReader.ContainerHeader
+                ?? throw new InvalidDataException(
+                    "The target IoStore container header is unavailable.");
+
+            var packageId =
+                targetEntry.ChunkId
+                    .AsPackageId();
+
+            var storeIndex =
+                Array.IndexOf(
+                    header.PackageIds,
+                    packageId);
+
+            if (storeIndex < 0 ||
+                storeIndex >=
+                    header.StoreEntries.Length)
+            {
+                throw new InvalidDataException(
+                    "The StaticMesh package has no container store entry.");
+            }
+
+            var importedPackages =
+                header.StoreEntries[
+                    storeIndex]
+                    .ImportedPackages
+                ?? [];
+
+            var materials =
+                new List<object>();
+
+            foreach (var slot in
+                     mesh.StaticMaterials)
+            {
+                cancellationToken
+                    .ThrowIfCancellationRequested();
+
+                var material =
+                    slot.MaterialInterface;
+
+                if (material is null ||
+                    material.IsNull ||
+                    !material.IsImport)
+                {
+                    continue;
+                }
+
+                var importIndex =
+                    -material.Index - 1;
+
+                if (importIndex < 0 ||
+                    importIndex >=
+                        ioPackage.ImportMap.Length)
+                {
+                    continue;
+                }
+
+                var objectIndex =
+                    ioPackage.ImportMap[
+                        importIndex];
+
+                if (!objectIndex.IsPackageImport)
+                {
+                    continue;
+                }
+
+                var packageImport =
+                    objectIndex
+                        .AsPackageImportRef;
+
+                if (packageImport.ImportedPackageIndex >=
+                    importedPackages.Length)
+                {
+                    continue;
+                }
+
+                var materialPackageId =
+                    importedPackages[
+                        packageImport
+                            .ImportedPackageIndex];
+
+                var sameContainer =
+                    targetReader
+                        .PackageIdIndex
+                        .TryGetValue(
+                            materialPackageId,
+                            out var materialFile);
+
+                materials.Add(
+                    new
+                    {
+                        slot =
+                            slot.MaterialSlotName.Text,
+                        packageId =
+                            materialPackageId.id
+                                .ToString(
+                                    "X16"),
+                        path =
+                            sameContainer
+                                ? NormalizeAssetPath(
+                                    materialFile!.Path)
+                                : string.Empty,
+                        sameContainer
+                    });
+            }
+
+            if (materials.Count == 0)
+            {
+                throw new InvalidDataException(
+                    "The StaticMesh exposed no typed MaterialInterface package references.");
+            }
+
+            Console.WriteLine(
+                "NOVASPARX_MESH_MATERIALS|" +
+                JsonSerializer.Serialize(
+                    new
+                    {
+                        path =
+                            canonicalPath,
+                        container =
+                            targetReader.Name,
+                        materials
+                    }));
+
+            return;
+        }
 
         if (rootObject is not UTexture2D texture)
         {

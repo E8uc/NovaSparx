@@ -1284,6 +1284,483 @@ try {
     );
   }
 
+  if (process.env.REQUIRE_MESH_MATERIALS === '1') {
+    const fixturePath =
+      path.resolve(
+        'tools/CUE4Parse.BrowserProbe/texture-fixture.json'
+      );
+
+    const fixtureDocument =
+      JSON.parse(
+        fs.readFileSync(
+          fixturePath,
+          'utf8'
+        )
+      );
+
+    const meshReference =
+      fixtureDocument
+        .meshReference;
+
+    assert.ok(
+      meshReference?.path &&
+      meshReference?.containerToc &&
+      Array.isArray(
+        meshReference.materials
+      ) &&
+      meshReference.materials.length >
+        0,
+      'Desktop CUE4Parse produced no StaticMesh material reference'
+    );
+
+    const meshPath =
+      meshReference.path;
+
+    const live =
+      await (
+        liveManifestPromise ||=
+          resolveRawManifest(
+            LIVE_MANIFEST_ENDPOINT
+          )
+      );
+
+    const meshLocation =
+      await page.evaluate(
+        async assetPath => {
+          async function bounded(response, max) {
+            if (!response.ok) {
+              throw new Error(
+                'Location index HTTP ' +
+                response.status
+              );
+            }
+
+            const reader =
+              response.body.getReader();
+
+            const chunks = [];
+            let size = 0;
+
+            try {
+              for (;;) {
+                const {
+                  value,
+                  done
+                } =
+                  await reader.read();
+
+                if (done) break;
+
+                size +=
+                  value.length;
+
+                if (size > max) {
+                  throw new Error(
+                    'Location index byte budget exceeded'
+                  );
+                }
+
+                chunks.push(
+                  value
+                );
+              }
+            } finally {
+              await reader
+                .cancel()
+                .catch(() => {});
+
+              reader
+                .releaseLock();
+            }
+
+            return new Blob(
+              chunks
+            );
+          }
+
+          const meta =
+            JSON.parse(
+              await (
+                await bounded(
+                  await fetch(
+                    '/location-index/manifest.json'
+                  ),
+                  128 * 1024
+                )
+              ).text()
+            );
+
+          if (
+            meta.schema !==
+              'novasparx.asset-locations.v1' ||
+            meta.hash !==
+              'fnv1a32-low-byte'
+          ) {
+            throw new Error(
+              'Unexpected location index schema'
+            );
+          }
+
+          const key =
+            assetPath
+              .replaceAll(
+                '\\',
+                '/'
+              )
+              .replace(
+                /^\\/+/, ''
+              )
+              .toLowerCase();
+
+          let hash =
+            2166136261;
+
+          for (
+            const byte of
+            new TextEncoder()
+              .encode(key)
+          ) {
+            hash =
+              Math.imul(
+                hash ^ byte,
+                16777619
+              ) >>> 0;
+          }
+
+          const shard =
+            (hash & 255)
+              .toString(16)
+              .padStart(2, '0');
+
+          const compressed =
+            await bounded(
+              await fetch(
+                '/location-index/' +
+                shard +
+                '.json.gz'
+              ),
+              3 * 1024 * 1024
+            );
+
+          const expanded =
+            await bounded(
+              new Response(
+                compressed
+                  .stream()
+                  .pipeThrough(
+                    new DecompressionStream(
+                      'gzip'
+                    )
+                  )
+              ),
+              24 * 1024 * 1024
+            );
+
+          const data =
+            JSON.parse(
+              await expanded.text()
+            );
+
+          if (
+            data.schema !==
+              meta.schema ||
+            data.valueProperty !==
+              'toc' ||
+            !Object.hasOwn(
+              data.items || {},
+              key
+            )
+          ) {
+            throw new Error(
+              'Exact StaticMesh absent from location shard: ' +
+              key
+            );
+          }
+
+          const toc =
+            data.items[
+              key
+            ];
+
+          if (
+            typeof toc !==
+              'string' ||
+            !toc.endsWith(
+              '.utoc'
+            ) ||
+            toc.includes(
+              '..'
+            )
+          ) {
+            throw new Error(
+              'Invalid indexed StaticMesh container'
+            );
+          }
+
+          return {
+            path:
+              key,
+            toc,
+            shard,
+            build:
+              meta.fortniteVersion
+          };
+        },
+        meshPath
+      );
+
+    assert.equal(
+      meshLocation.toc
+        .split('/')
+        .pop()
+        .toLowerCase(),
+      meshReference.containerToc
+        .split('/')
+        .pop()
+        .toLowerCase(),
+      'Location index selected a different StaticMesh container from desktop CUE4Parse'
+    );
+
+    console.log(
+      'LOCATION_INDEX_STATICMESH_RESOLVED',
+      JSON.stringify(
+        meshLocation
+      )
+    );
+
+    const relayBeforeMesh = {
+      requests:
+        relayRequests,
+      bytes:
+        relayBytes
+    };
+
+    const meshWorkerResult =
+      await page.evaluate(
+        async ({
+          assetPath,
+          containerToc,
+          manifestUrl,
+          chunkBase
+        }) => {
+          return await new Promise(
+            (resolve, reject) => {
+              const params =
+                new URLSearchParams({
+                  test:
+                    'resolve-mesh-materials-relay',
+                  path:
+                    assetPath,
+                  toc:
+                    containerToc,
+                  manifest:
+                    manifestUrl,
+                  chunkBase,
+                  mappingsApi:
+                    'https://api.fortniteapi.com/v1/mappings',
+                  aesApi:
+                    'https://export-service-new.dillyapis.com/v1/aes',
+                  relay:
+                    '/edge/range'
+                });
+
+              const worker =
+                new Worker(
+                  '/worker.js?' +
+                    params.toString(),
+                  {
+                    type:
+                      'module'
+                  }
+                );
+
+              const timeout =
+                setTimeout(
+                  () => {
+                    worker.terminate();
+                    reject(
+                      new Error(
+                        'StaticMesh material worker timed out'
+                      )
+                    );
+                  },
+                  300000
+                );
+
+              const fail =
+                error => {
+                  clearTimeout(
+                    timeout
+                  );
+
+                  worker.terminate();
+
+                  reject(
+                    error instanceof
+                      Error
+                      ? error
+                      : new Error(
+                          String(
+                            error
+                          )
+                        )
+                  );
+                };
+
+              worker.onerror =
+                event => {
+                  fail(
+                    new Error(
+                      event.message ||
+                      'StaticMesh material worker failed'
+                    )
+                  );
+                };
+
+              let materialProof =
+                null;
+
+              worker.onmessage =
+                event => {
+                  const message =
+                    event.data ||
+                    {};
+
+                  if (
+                    message.type ===
+                      'error'
+                  ) {
+                    fail(
+                      new Error(
+                        message.error ||
+                        'StaticMesh material worker failed'
+                      )
+                    );
+                    return;
+                  }
+
+                  if (
+                    message.type ===
+                      'mesh-materials'
+                  ) {
+                    materialProof =
+                      message;
+                    return;
+                  }
+
+                  if (
+                    message.type ===
+                      'done'
+                  ) {
+                    clearTimeout(
+                      timeout
+                    );
+
+                    worker.terminate();
+
+                    resolve({
+                      exitCode:
+                        message.exitCode,
+                      materialProof
+                    });
+                  }
+                };
+            }
+          );
+        },
+        {
+          assetPath:
+            meshPath,
+          containerToc:
+            meshLocation.toc,
+          manifestUrl:
+            live.source,
+          chunkBase:
+            LIVE_CHUNK_BASE
+              .toString()
+        }
+      );
+
+    assert.equal(
+      meshWorkerResult.exitCode,
+      0,
+      'StaticMesh material Worker must exit successfully'
+    );
+
+    const materialProof =
+      meshWorkerResult
+        .materialProof;
+
+    assert.ok(
+      materialProof,
+      'StaticMesh WASM emitted no typed MaterialInterface evidence'
+    );
+
+    assert.equal(
+      materialProof.path
+        .toLowerCase(),
+      meshPath
+        .toLowerCase()
+    );
+
+    assert.ok(
+      Array.isArray(
+        materialProof.materials
+      ) &&
+      materialProof.materials
+        .length >
+        0,
+      'StaticMesh exposed no Material package IDs'
+    );
+
+    for (
+      const material of
+      materialProof.materials
+    ) {
+      assert.match(
+        material.packageId || '',
+        /^[0-9A-F]{16}$/,
+        'Material reference must carry an exact FPackageId'
+      );
+    }
+
+    const meshNetwork = {
+      requests:
+        relayRequests -
+        relayBeforeMesh.requests,
+      bytes:
+        relayBytes -
+        relayBeforeMesh.bytes
+    };
+
+    assert.ok(
+      meshNetwork.requests >
+        0 &&
+      meshNetwork.bytes >
+        0,
+      'StaticMesh proof did not use bounded live range relay'
+    );
+
+    result.meshMaterialReferencesProven =
+      true;
+
+    result.meshMaterialProof = {
+      location:
+        meshLocation,
+      materials:
+        materialProof.materials,
+      network:
+        meshNetwork
+    };
+
+    console.log(
+      'STATICMESH_MATERIAL_REFERENCES_PROVEN',
+      JSON.stringify(
+        result.meshMaterialProof
+      )
+    );
+  }
+
   if (process.env.REQUIRE_PUBLIC_SOURCE_CORS === '1') {
     const live = await (liveManifestPromise ||= resolveRawManifest(LIVE_MANIFEST_ENDPOINT));
     assert.ok(liveChunkPaths.length > 0, 'No live BuildPatch chunk path was observed for CORS proof');

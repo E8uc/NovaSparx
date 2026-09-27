@@ -332,7 +332,9 @@ try {
     test ===
       "live-texture-relay" ||
     test ===
-      "resolve-texture-relay"
+      "resolve-texture-relay" ||
+    test ===
+      "resolve-mesh-materials-relay"
   ) {
     restoreFetch =
       installRangeRelayFetch(
@@ -374,8 +376,12 @@ try {
                   ""
                 )
             ]
-          : test ===
-              "resolve-texture-relay"
+          : (
+              test ===
+                "resolve-texture-relay" ||
+              test ===
+                "resolve-mesh-materials-relay"
+            )
             ? [
                 "--resolve-texture-path=" +
                   String(
@@ -418,15 +424,82 @@ try {
                     workerUrl.searchParams
                       .get("maxSize") ||
                     "1024"
-                  )
+                  ),
+                ...(
+                  test ===
+                    "resolve-mesh-materials-relay"
+                    ? [
+                        "--resolve-mesh-materials"
+                      ]
+                    : []
+                )
               ]
             : [];
+
+  const nativeConsoleLog =
+    console.log.bind(
+      console
+    );
+
+  if (
+    test ===
+      "resolve-mesh-materials-relay"
+  ) {
+    console.log =
+      (...values) => {
+        nativeConsoleLog(
+          ...values
+        );
+
+        const line =
+          values
+            .map(
+              value =>
+                String(value)
+            )
+            .join(" ");
+
+        const prefix =
+          "NOVASPARX_MESH_MATERIALS|";
+
+        const offset =
+          line.indexOf(
+            prefix
+          );
+
+        if (offset < 0) {
+          return;
+        }
+
+        try {
+          postMessage({
+            type:
+              "mesh-materials",
+            ...JSON.parse(
+              line.slice(
+                offset +
+                  prefix.length
+              )
+            )
+          });
+        } catch (
+          error
+        ) {
+          fail(
+            error
+          );
+        }
+      };
+  }
 
   const exitCode =
     await runMain(
       getConfig().mainAssemblyName,
       args
     );
+
+  console.log =
+    nativeConsoleLog;
 
   restoreFetch?.();
 
