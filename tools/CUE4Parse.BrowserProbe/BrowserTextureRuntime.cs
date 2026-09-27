@@ -725,7 +725,7 @@ internal static class BrowserTextureRuntime
             string publicExportHash)
     {
         var cleanHash =
-            String(
+            (
                 publicExportHash ??
                 "")
                 .Trim()
