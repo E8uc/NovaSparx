@@ -384,6 +384,10 @@ internal static class BrowserTextureRuntime
         var targetEntry =
             targetMatches[0];
 
+        var canonicalPath =
+            NormalizeAssetPath(
+                targetEntry.Path);
+
         var targetChunkIds =
             targetReader.TocResource
                 .ChunkIds
@@ -501,7 +505,7 @@ internal static class BrowserTextureRuntime
 
         var objectName =
             Path.GetFileNameWithoutExtension(
-                cleanPath);
+                canonicalPath);
 
         var rootObject =
             provider
@@ -587,14 +591,14 @@ internal static class BrowserTextureRuntime
         }
 
         Console.WriteLine(
-            $"RUNTIME_TEXTURE_BROWSER_OK|{cleanPath}|{targetReader.Name}|{texture.Format}|{mipIndex}|{decoded.Width}x{decoded.Height}|sparse={sparseBytes}");
+            $"RUNTIME_TEXTURE_BROWSER_OK|{canonicalPath}|{targetReader.Name}|{texture.Format}|{mipIndex}|{decoded.Width}x{decoded.Height}|sparse={sparseBytes}");
 
         TexturePackageProbe.Render(
             decoded.Width,
             decoded.Height,
             Convert.ToBase64String(
                 rgba),
-            cleanPath);
+            canonicalPath);
     }
 
     private static int SelectPreviewMip(
