@@ -1018,18 +1018,25 @@ internal static class BrowserTextureRuntime
                 package
                     .ImportedPublicExportHashes;
 
-            if (
-                hashes is not null &&
-                packageReference
-                    .ImportedPublicExportHashIndex <
-                hashes.Length)
+            if (hashes is not null)
             {
-                publicExportHash =
-                    hashes[
+                var hashIndex =
+                    checked(
+                        (int)
                         packageReference
-                            .ImportedPublicExportHashIndex]
-                        .ToString(
-                            "x16");
+                            .ImportedPublicExportHashIndex);
+
+                if (
+                    hashIndex >= 0 &&
+                    hashIndex <
+                        hashes.Length)
+                {
+                    publicExportHash =
+                        hashes[
+                            hashIndex]
+                            .ToString(
+                                "x16");
+                }
             }
 
             var identity =
