@@ -42,7 +42,8 @@ internal static class BrowserTextureRuntime
         string mappingsApiUrl,
         string aesApiUrl,
         int maxPreviewSize,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string publicExportHash = "")
         => RunCoreAsync(
             assetPath,
             containerToc,
@@ -52,6 +53,7 @@ internal static class BrowserTextureRuntime
             aesApiUrl,
             maxPreviewSize,
             referencesOnly: false,
+            publicExportHash,
             cancellationToken);
 
     [DynamicDependency(
@@ -76,7 +78,8 @@ internal static class BrowserTextureRuntime
         string chunkBaseUrl,
         string mappingsApiUrl,
         string aesApiUrl,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string publicExportHash = "")
         => RunCoreAsync(
             assetPath,
             containerToc,
@@ -86,6 +89,7 @@ internal static class BrowserTextureRuntime
             aesApiUrl,
             DefaultPreviewSize,
             referencesOnly: true,
+            publicExportHash,
             cancellationToken);
 
     [DynamicDependency(
@@ -100,6 +104,7 @@ internal static class BrowserTextureRuntime
         string aesApiUrl,
         int maxPreviewSize,
         bool referencesOnly,
+        string publicExportHash,
         CancellationToken cancellationToken)
     {
         if (!OperatingSystem.IsBrowser())
@@ -575,9 +580,10 @@ internal static class BrowserTextureRuntime
                     targetEntry);
 
         var rootObject =
-            targetPackage
-                .GetExport(
-                    objectName);
+            ResolveTargetExport(
+                targetPackage,
+                objectName,
+                publicExportHash);
 
         if (referencesOnly)
         {
@@ -710,6 +716,84 @@ internal static class BrowserTextureRuntime
             Convert.ToBase64String(
                 rgba),
             canonicalPath);
+    }
+
+    private static CUE4Parse.UE4.Assets.Exports.UObject
+        ResolveTargetExport(
+            CUE4Parse.UE4.Assets.IPackage targetPackage,
+            string fallbackObjectName,
+            string publicExportHash)
+    {
+        var cleanHash =
+            String(
+                publicExportHash ??
+                "")
+                .Trim()
+                .Replace(
+                    "0x",
+                    "",
+                    StringComparison.OrdinalIgnoreCase);
+
+        if (string.IsNullOrWhiteSpace(
+                cleanHash))
+        {
+            return targetPackage
+                .GetExport(
+                    fallbackObjectName);
+        }
+
+        if (
+            cleanHash.Length >
+                16)
+        {
+            throw new InvalidDataException(
+                "The requested public export hash is invalid.");
+        }
+
+        ulong expectedHash;
+
+        try
+        {
+            expectedHash =
+                Convert.ToUInt64(
+                    cleanHash,
+                    16);
+        }
+        catch (
+            Exception error)
+        {
+            throw new InvalidDataException(
+                "The requested public export hash is invalid.",
+                error);
+        }
+
+        if (targetPackage is not IoPackage ioPackage)
+        {
+            throw new InvalidDataException(
+                "Public export hash selection requires an IoStore package.");
+        }
+
+        var exportIndex =
+            Array.FindIndex(
+                ioPackage.ExportMap,
+                entry =>
+                    entry.PublicExportHash ==
+                    expectedHash);
+
+        if (
+            exportIndex < 0 ||
+            exportIndex >=
+                ioPackage.ExportsLazy
+                    .Length)
+        {
+            throw new InvalidDataException(
+                $"Public export hash {cleanHash} was not found in the exact IoStore package.");
+        }
+
+        return ioPackage
+            .ExportsLazy[
+                exportIndex]
+            .Value;
     }
 
     private sealed record PackageReference(
