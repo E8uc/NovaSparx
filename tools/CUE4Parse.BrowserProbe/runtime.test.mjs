@@ -1188,7 +1188,7 @@ try {
         },
         {
           assetPath:
-            target.path,
+            location.path,
           containerToc:
             location.toc,
           expectedWidth:
