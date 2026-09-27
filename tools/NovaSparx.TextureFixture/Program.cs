@@ -138,8 +138,7 @@ foreach (var file in provider.Files.Values
     .Where(file =>
         file.IsPackageData &&
         file.Path.EndsWith(".uasset", StringComparison.OrdinalIgnoreCase) &&
-        Path.GetFileNameWithoutExtension(file.Path).StartsWith("SM_", StringComparison.OrdinalIgnoreCase) &&
-        file.IoStoreReader.Path.Contains("pakchunk1002", StringComparison.OrdinalIgnoreCase))
+        Path.GetFileNameWithoutExtension(file.Path).StartsWith("SM_", StringComparison.OrdinalIgnoreCase))
     .OrderBy(file => file.Path))
 {
     timeout.Token.ThrowIfCancellationRequested();
