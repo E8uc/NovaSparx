@@ -313,6 +313,67 @@ try {
         },
         [buffer]
       );
+    },
+
+    reportMeshMaterialReferences(path, encoded) {
+      const references =
+        JSON.parse(
+          String(
+            encoded ||
+            "[]"
+          )
+        );
+
+      if (
+        !Array.isArray(
+          references
+        ) ||
+        references.length < 1 ||
+        references.length > 64
+      ) {
+        throw new Error(
+          "Mesh material reference count is outside the browser budget"
+        );
+      }
+
+      for (
+        const item of
+        references
+      ) {
+        if (
+          !item ||
+          !/^[0-9a-f]{16}$/i.test(
+            String(
+              item.packageId ||
+              ""
+            )
+          )
+        ) {
+          throw new Error(
+            "Mesh material reference has an invalid FPackageId"
+          );
+        }
+
+        if (
+          item.publicExportHash != null &&
+          !/^[0-9a-f]{16}$/i.test(
+            String(
+              item.publicExportHash
+            )
+          )
+        ) {
+          throw new Error(
+            "Mesh material reference has an invalid public export hash"
+          );
+        }
+      }
+
+      postMessage({
+        type:
+          "mesh-material-refs",
+        path,
+        references
+      });
     }
   });
 
@@ -332,7 +393,9 @@ try {
     test ===
       "live-texture-relay" ||
     test ===
-      "resolve-texture-relay"
+      "resolve-texture-relay" ||
+    test ===
+      "resolve-mesh-materials-relay"
   ) {
     restoreFetch =
       installRangeRelayFetch(
@@ -374,6 +437,46 @@ try {
                   ""
                 )
             ]
+          : test ===
+              "resolve-mesh-materials-relay"
+            ? [
+                "--resolve-mesh-materials-path=" +
+                  String(
+                    workerUrl.searchParams
+                      .get("path") ||
+                    ""
+                  ),
+                "--resolve-mesh-materials-toc=" +
+                  String(
+                    workerUrl.searchParams
+                      .get("toc") ||
+                    ""
+                  ),
+                "--resolve-mesh-materials-manifest-url=" +
+                  String(
+                    workerUrl.searchParams
+                      .get("manifest") ||
+                    ""
+                  ),
+                "--resolve-mesh-materials-chunk-base=" +
+                  String(
+                    workerUrl.searchParams
+                      .get("chunkBase") ||
+                    ""
+                  ),
+                "--resolve-mesh-materials-mappings-api=" +
+                  String(
+                    workerUrl.searchParams
+                      .get("mappingsApi") ||
+                    "https://api.fortniteapi.com/v1/mappings"
+                  ),
+                "--resolve-mesh-materials-aes-api=" +
+                  String(
+                    workerUrl.searchParams
+                      .get("aesApi") ||
+                    "https://export-service-new.dillyapis.com/v1/aes"
+                  )
+              ]
           : test ===
               "resolve-texture-relay"
             ? [
