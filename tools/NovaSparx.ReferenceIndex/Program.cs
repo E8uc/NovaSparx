@@ -285,9 +285,8 @@ foreach (
         tocPath;
 
     if (
-        !FIoStoreEntry
-            .IsOptionalPackagePath(
-                canonicalPath))
+        !IsOptionalPackagePath(
+            canonicalPath))
     {
         var packageId =
             entry
@@ -328,6 +327,25 @@ foreach (
 
     locationContainers.Add(
         tocPath);
+}
+
+static bool IsOptionalPackagePath(
+    string path)
+{
+    var extensionSeparator =
+        path.LastIndexOf(
+            '.');
+
+    return
+        extensionSeparator >
+            1 &&
+        path
+            .AsSpan(
+                0,
+                extensionSeparator)
+            .EndsWith(
+                ".o",
+                StringComparison.Ordinal);
 }
 
 static byte LocationShard(
