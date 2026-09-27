@@ -289,12 +289,27 @@ foreach (
     // Mirror IoStoreReader.PackageIdIndex exactly: optional package segments
     // (.o package paths or non-zero chunk indices) share the main package ID
     // and must not become independent reverse-index entries.
+    static bool IsOptionalPackagePath(
+        string path)
+    {
+        var extensionSeparator =
+            path.LastIndexOf('.');
+
+        return
+            extensionSeparator >
+                1 &&
+            path.AsSpan(
+                    ..extensionSeparator)
+                .EndsWith(
+                    ".o",
+                    StringComparison.Ordinal);
+    }
+
     if (
         entry.ChunkId._chunkIndex ==
             0 &&
-        !FIoStoreEntry
-            .IsOptionalPackagePath(
-                canonicalPath))
+        !IsOptionalPackagePath(
+            canonicalPath))
     {
         var packageId =
             entry
