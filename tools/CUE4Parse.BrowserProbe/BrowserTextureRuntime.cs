@@ -6,7 +6,6 @@ using CUE4Parse.FileProvider;
 using CUE4Parse.UE4.Assets;
 using CUE4Parse.UE4.Assets.Exports.Texture;
 using CUE4Parse.UE4.Assets.Exports.StaticMesh;
-using CUE4Parse.UE4.Assets.Exports.SkeletalMesh;
 using CUE4Parse.UE4.Assets.Objects;
 using CUE4Parse.UE4.Objects.UObject;
 using CUE4Parse.UE4.IO;
@@ -579,22 +578,22 @@ internal static class BrowserTextureRuntime
                     targetReader,
                     targetEntry);
 
-            var sparseBytes =
+            var referenceSparseBytes =
                 sparse.Values
                     .Sum(
                         backing =>
                             backing.StoredBytes);
 
-            if (sparseBytes <= 0 ||
-                sparseBytes >
+            if (referenceSparseBytes <= 0 ||
+                referenceSparseBytes >
                     MaxSparseBytes)
             {
                 throw new InvalidDataException(
-                    $"The sparse IoStore working set is outside the browser memory budget: {sparseBytes} bytes.");
+                    $"The sparse IoStore working set is outside the browser memory budget: {referenceSparseBytes} bytes.");
             }
 
             Console.WriteLine(
-                $"RUNTIME_REFERENCES_BROWSER_OK|{canonicalPath}|{rootObject.ExportType}|materials={references.Count}|sparse={sparseBytes}");
+                $"RUNTIME_REFERENCES_BROWSER_OK|{canonicalPath}|{rootObject.ExportType}|materials={references.Count}|sparse={referenceSparseBytes}");
 
             AssetReferenceProbe.Emit(
                 canonicalPath,
@@ -738,36 +737,6 @@ internal static class BrowserTextureRuntime
             }
         }
 
-        if (rootObject.TryGetValue(
-                out FSkeletalMaterial[] skeletalMaterials,
-                "Materials"))
-        {
-            for (
-                var index = 0;
-                index <
-                    skeletalMaterials.Length;
-                index++)
-            {
-                var material =
-                    skeletalMaterials[
-                        index];
-
-                indices.Add(
-                    (
-                        string.IsNullOrWhiteSpace(
-                            material
-                                .MaterialSlotName
-                                .Text)
-                            ? $"slot-{index}"
-                            : material
-                                .MaterialSlotName
-                                .Text,
-                        material
-                            .MaterialInterface
-                    ));
-            }
-        }
-
         if (indices.Count == 0)
         {
             foreach (
@@ -804,9 +773,10 @@ internal static class BrowserTextureRuntime
                     var slot =
                         fallback
                             .GetOrDefault<
-                                CUE4Parse.UE4.Objects.Core.Misc.FName>(
+                                FName>(
                                 "MaterialSlotName",
-                                "None")
+                                new FName(
+                                    "None"))
                             .Text;
 
                     indices.Add(
