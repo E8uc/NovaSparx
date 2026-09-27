@@ -284,41 +284,44 @@ foreach (
     packageLocations[path] =
         tocPath;
 
-    var packageId =
-        entry
-            .ChunkId
-            .AsPackageId()
-            .id;
-
-    var packageIdKey =
-        packageId
-            .ToString(
-                "x16");
-
     if (
-        packageIdLocations.TryGetValue(
-            packageIdKey,
-            out var existingPackage) &&
-        (
-            existingPackage.Length != 2 ||
-            !existingPackage[0].Equals(
-                canonicalPath,
-                StringComparison.OrdinalIgnoreCase) ||
-            !existingPackage[1].Equals(
-                tocPath,
-                StringComparison.OrdinalIgnoreCase)
-        ))
+        !FIoStoreEntry
+            .IsOptionalPackagePath(
+                canonicalPath))
     {
-        throw new InvalidDataException(
-            $"FPackageId collision for {packageIdKey}: {existingPackage.ElementAtOrDefault(0)} vs {canonicalPath}.");
-    }
+        var packageId =
+            entry
+                .ChunkId
+                .AsPackageId()
+                .id;
 
-    packageIdLocations[
-        packageIdKey] =
-        [
-            canonicalPath,
-            tocPath
-        ];
+        var packageIdKey =
+            packageId
+                .ToString(
+                    "x16");
+
+        if (
+            packageIdLocations.TryGetValue(
+                packageIdKey,
+                out var existingPackage) &&
+            (
+                existingPackage.Length != 2 ||
+                !existingPackage[0].Equals(
+                    canonicalPath,
+                    StringComparison.OrdinalIgnoreCase)
+            ))
+        {
+            throw new InvalidDataException(
+                $"FPackageId collision for {packageIdKey}: {existingPackage.ElementAtOrDefault(0)} vs {canonicalPath}.");
+        }
+
+        packageIdLocations[
+            packageIdKey] =
+            [
+                canonicalPath,
+                tocPath
+            ];
+    }
 
     canonicalAssetPaths.Add(
         canonicalPath);
@@ -972,11 +975,11 @@ Console.WriteLine(
     $"PACKAGE_ID_LOCATION_INDEX|packages={packageIdStats.Entries}|containers={locationContainers.Count}|shards={packageIdStats.Shards}|bytes={packageIdStats.Bytes}");
 
 if (
-    packageIdStats.Entries !=
+    packageIdStats.Entries >
         locationStats.Entries)
 {
     throw new InvalidDataException(
-        $"Package-id location count {packageIdStats.Entries} does not match path location count {locationStats.Entries}.");
+        $"Package-id location count {packageIdStats.Entries} exceeds path location count {locationStats.Entries}.");
 }
 
 var assetListStats =
