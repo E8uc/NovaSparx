@@ -742,60 +742,105 @@ internal static class BrowserTextureRuntime
                 indices);
         }
 
-        if (rootObject is UMaterialInstance materialInstance)
+        // Read the serialized Unreal references instead of the convenience
+        // fields on CUE4Parse material classes. Those fields changed from
+        // FPackageIndex to resolved UObject types between release and master,
+        // while the serialized property contract remains stable.
+        if (rootObject.TryGetValue(
+                out FPackageIndex? parentReference,
+                "Parent"))
         {
             indices.Add(
                 (
                     "material-parent",
                     "parent",
-                    materialInstance.Parent
+                    parentReference
                 ));
         }
 
-        if (rootObject is UMaterialInstanceConstant materialConstant)
+        if (rootObject.TryGetValue(
+                out FStructFallback[] textureParameters,
+                "TextureParameterValues"))
         {
             for (
                 var index = 0;
                 index <
-                    materialConstant
-                        .TextureParameterValues
-                        .Length;
+                    textureParameters.Length;
                 index++)
             {
                 var parameter =
-                    materialConstant
-                        .TextureParameterValues[
-                            index];
+                    textureParameters[
+                        index];
+
+                var reference =
+                    parameter
+                        .GetOrDefault<
+                            FPackageIndex?>(
+                            "ParameterValue");
+
+                var parameterName =
+                    parameter
+                        .GetOrDefault<
+                            FName>(
+                            "ParameterName",
+                            new FName(
+                                "None"))
+                        .Text;
 
                 indices.Add(
                     (
                         "texture",
                         string.IsNullOrWhiteSpace(
-                            parameter.Name)
+                            parameterName) ||
+                        parameterName.Equals(
+                            "None",
+                            StringComparison.OrdinalIgnoreCase)
                             ? $"texture-parameter-{index}"
-                            : parameter.Name,
-                        parameter.ParameterValue
+                            : parameterName,
+                        reference
                     ));
             }
         }
 
-        if (rootObject is UMaterial material)
+        if (rootObject.TryGetValue(
+                out FPackageIndex?[] referencedTextures,
+                "ReferencedTextures"))
         {
             for (
                 var index = 0;
                 index <
-                    material
-                        .ReferencedTextures
-                        .Count;
+                    referencedTextures.Length;
                 index++)
             {
                 indices.Add(
                     (
                         "texture",
                         $"referenced-texture-{index}",
-                        material
-                            .ReferencedTextures[
-                                index]
+                        referencedTextures[
+                            index]
+                    ));
+            }
+        }
+
+        if (rootObject.TryGetValue(
+                out FStructFallback cachedExpressionData,
+                "CachedExpressionData") &&
+            cachedExpressionData.TryGetValue(
+                out FPackageIndex?[] cachedTextures,
+                "ReferencedTextures"))
+        {
+            for (
+                var index = 0;
+                index <
+                    cachedTextures.Length;
+                index++)
+            {
+                indices.Add(
+                    (
+                        "texture",
+                        $"cached-texture-{index}",
+                        cachedTextures[
+                            index]
                     ));
             }
         }
