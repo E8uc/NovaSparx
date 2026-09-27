@@ -501,7 +501,7 @@ internal static class BrowserTextureRuntime
 
         var objectName =
             Path.GetFileNameWithoutExtension(
-                cleanPath);
+                targetEntry.Path);
 
         var rootObject =
             provider
