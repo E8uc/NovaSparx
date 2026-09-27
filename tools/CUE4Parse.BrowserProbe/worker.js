@@ -313,6 +313,29 @@ try {
         },
         [buffer]
       );
+    },
+
+    meshProof(json) {
+      let proof;
+
+      try {
+        proof =
+          JSON.parse(
+            String(
+              json || ""
+            )
+          );
+      } catch {
+        throw new Error(
+          "StaticMesh proof payload is not valid JSON"
+        );
+      }
+
+      postMessage({
+        type:
+          "mesh-proof",
+        proof
+      });
     }
   });
 
@@ -332,7 +355,9 @@ try {
     test ===
       "live-texture-relay" ||
     test ===
-      "resolve-texture-relay"
+      "resolve-texture-relay" ||
+    test ===
+      "resolve-mesh-relay"
   ) {
     restoreFetch =
       installRangeRelayFetch(
@@ -345,82 +370,106 @@ try {
   const liveBase =
     new URL("./live/", globalThis.location.href).toString();
 
-  const args =
-    test === "live-buildpatch"
-      ? [
-          "--live-buildpatch-base=" +
-          liveBase
-        ]
-      : test === "live-texture"
-        ? [
-            "--live-texture-base=" +
-            liveBase
-          ]
-        : test ===
-            "live-texture-relay"
-          ? [
-              "--live-texture-base=" +
-                liveBase,
-              "--live-texture-manifest-url=" +
-                String(
-                  workerUrl.searchParams
-                    .get("manifest") ||
-                  ""
-                ),
-              "--live-texture-chunk-base=" +
-                String(
-                  workerUrl.searchParams
-                    .get("chunkBase") ||
-                  ""
-                )
-            ]
-          : test ===
-              "resolve-texture-relay"
-            ? [
-                "--resolve-texture-path=" +
-                  String(
-                    workerUrl.searchParams
-                      .get("path") ||
-                    ""
-                  ),
-                "--resolve-texture-toc=" +
-                  String(
-                    workerUrl.searchParams
-                      .get("toc") ||
-                    ""
-                  ),
-                "--resolve-texture-manifest-url=" +
-                  String(
-                    workerUrl.searchParams
-                      .get("manifest") ||
-                    ""
-                  ),
-                "--resolve-texture-chunk-base=" +
-                  String(
-                    workerUrl.searchParams
-                      .get("chunkBase") ||
-                    ""
-                  ),
-                "--resolve-texture-mappings-api=" +
-                  String(
-                    workerUrl.searchParams
-                      .get("mappingsApi") ||
-                    "https://api.fortniteapi.com/v1/mappings"
-                  ),
-                "--resolve-texture-aes-api=" +
-                  String(
-                    workerUrl.searchParams
-                      .get("aesApi") ||
-                    "https://export-service-new.dillyapis.com/v1/aes"
-                  ),
-                "--resolve-texture-max-size=" +
-                  String(
-                    workerUrl.searchParams
-                      .get("maxSize") ||
-                    "1024"
-                  )
-              ]
-            : [];
+  let args = [];
+
+  if (test === "live-buildpatch") {
+    args = [
+      "--live-buildpatch-base=" +
+      liveBase
+    ];
+  } else if (test === "live-texture") {
+    args = [
+      "--live-texture-base=" +
+      liveBase
+    ];
+  } else if (test === "live-texture-relay") {
+    args = [
+      "--live-texture-base=" +
+        liveBase,
+      "--live-texture-manifest-url=" +
+        String(
+          workerUrl.searchParams
+            .get("manifest") ||
+          ""
+        ),
+      "--live-texture-chunk-base=" +
+        String(
+          workerUrl.searchParams
+            .get("chunkBase") ||
+          ""
+        )
+    ];
+  } else if (
+    test ===
+      "resolve-texture-relay" ||
+    test ===
+      "resolve-mesh-relay"
+  ) {
+    const prefix =
+      test ===
+        "resolve-mesh-relay"
+        ? "--resolve-mesh-"
+        : "--resolve-texture-";
+
+    args = [
+      prefix +
+        "path=" +
+        String(
+          workerUrl.searchParams
+            .get("path") ||
+          ""
+        ),
+      prefix +
+        "toc=" +
+        String(
+          workerUrl.searchParams
+            .get("toc") ||
+          ""
+        ),
+      prefix +
+        "manifest-url=" +
+        String(
+          workerUrl.searchParams
+            .get("manifest") ||
+          ""
+        ),
+      prefix +
+        "chunk-base=" +
+        String(
+          workerUrl.searchParams
+            .get("chunkBase") ||
+          ""
+        ),
+      prefix +
+        "mappings-api=" +
+        String(
+          workerUrl.searchParams
+            .get("mappingsApi") ||
+          "https://api.fortniteapi.com/v1/mappings"
+        ),
+      prefix +
+        "aes-api=" +
+        String(
+          workerUrl.searchParams
+            .get("aesApi") ||
+          "https://export-service-new.dillyapis.com/v1/aes"
+        )
+    ];
+
+    if (
+      test ===
+      "resolve-texture-relay"
+    ) {
+      args.push(
+        "--resolve-texture-max-size=" +
+        String(
+          workerUrl.searchParams
+            .get("maxSize") ||
+          "1024"
+        )
+      );
+    }
+  }
 
   const exitCode =
     await runMain(

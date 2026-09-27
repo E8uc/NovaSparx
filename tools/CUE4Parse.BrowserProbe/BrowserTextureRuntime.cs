@@ -5,12 +5,15 @@ using CUE4Parse.Encryption.Aes;
 using CUE4Parse.FileProvider;
 using CUE4Parse.UE4.Assets;
 using CUE4Parse.UE4.Assets.Exports.Texture;
+using CUE4Parse.UE4.Assets.Exports.StaticMesh;
+using CUE4Parse.UE4.Assets.Exports.Nanite;
 using CUE4Parse.UE4.IO;
 using CUE4Parse.UE4.IO.Objects;
 using CUE4Parse.UE4.Readers;
 using CUE4Parse.UE4.Versions;
 using CUE4Parse.UE4.VirtualFileSystem;
 using CUE4Parse_Conversion.Textures;
+using CUE4Parse_Conversion.Meshes;
 using EpicManifestParser;
 using EpicManifestParser.UE;
 
@@ -26,11 +29,62 @@ internal static class BrowserTextureRuntime
     private const long MaxSparseBytes = 64L * 1024 * 1024;
     private const int DefaultPreviewSize = 1024;
     private const int MaxPreviewSize = 2048;
+    private const int MaxMeshProofVertices = 500_000;
+    private const int MaxMeshProofIndices = 1_500_000;
+
+    private enum BrowserAssetMode
+    {
+        Texture,
+        StaticMesh
+    }
 
     [DynamicDependency(
         DynamicallyAccessedMemberTypes.PublicParameterlessConstructor,
         typeof(UTexture2D))]
-    public static async Task RunAsync(
+    [DynamicDependency(
+        DynamicallyAccessedMemberTypes.PublicParameterlessConstructor,
+        typeof(UStaticMesh))]
+    public static Task RunAsync(
+        string assetPath,
+        string containerToc,
+        string manifestUrl,
+        string chunkBaseUrl,
+        string mappingsApiUrl,
+        string aesApiUrl,
+        int maxPreviewSize,
+        CancellationToken cancellationToken) =>
+        RunPackageAsync(
+            BrowserAssetMode.Texture,
+            assetPath,
+            containerToc,
+            manifestUrl,
+            chunkBaseUrl,
+            mappingsApiUrl,
+            aesApiUrl,
+            maxPreviewSize,
+            cancellationToken);
+
+    public static Task RunMeshAsync(
+        string assetPath,
+        string containerToc,
+        string manifestUrl,
+        string chunkBaseUrl,
+        string mappingsApiUrl,
+        string aesApiUrl,
+        CancellationToken cancellationToken) =>
+        RunPackageAsync(
+            BrowserAssetMode.StaticMesh,
+            assetPath,
+            containerToc,
+            manifestUrl,
+            chunkBaseUrl,
+            mappingsApiUrl,
+            aesApiUrl,
+            DefaultPreviewSize,
+            cancellationToken);
+
+    private static async Task RunPackageAsync(
+        BrowserAssetMode mode,
         string assetPath,
         string containerToc,
         string manifestUrl,
@@ -484,12 +538,24 @@ internal static class BrowserTextureRuntime
             "Texture2D",
             typeof(UTexture2D));
 
+        ObjectTypeRegistry.RegisterClass(
+            "StaticMesh",
+            typeof(UStaticMesh));
+
         if (Activator.CreateInstance(
                 typeof(UTexture2D))
             is not UTexture2D)
         {
             throw new InvalidOperationException(
                 "Texture2D constructor is unavailable after browser trimming.");
+        }
+
+        if (Activator.CreateInstance(
+                typeof(UStaticMesh))
+            is not UStaticMesh)
+        {
+            throw new InvalidOperationException(
+                "StaticMesh constructor is unavailable after browser trimming.");
         }
 
         CUE4Parse.Globals
@@ -513,6 +579,24 @@ internal static class BrowserTextureRuntime
                     targetEntry)
                 .GetExport(
                     objectName);
+
+        if (mode == BrowserAssetMode.StaticMesh)
+        {
+            if (rootObject is not UStaticMesh mesh)
+            {
+                throw new InvalidDataException(
+                    $"The exact package root is {rootObject.GetType().Name}, export type {rootObject.ExportType}; expected UStaticMesh.");
+            }
+
+            RunStaticMeshProof(
+                mesh,
+                canonicalPath,
+                targetReader.Name,
+                sparse.Values,
+                cancellationToken);
+
+            return;
+        }
 
         if (rootObject is not UTexture2D texture)
         {
@@ -599,6 +683,274 @@ internal static class BrowserTextureRuntime
             Convert.ToBase64String(
                 rgba),
             canonicalPath);
+    }
+
+    private static void RunStaticMeshProof(
+        UStaticMesh mesh,
+        string canonicalPath,
+        string containerName,
+        IEnumerable<SparseBacking> sparseBackings,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken
+            .ThrowIfCancellationRequested();
+
+        if (!mesh.TryConvert(
+                out CStaticMesh converted,
+                ENaniteMeshFormat.AllLayersNaniteLast))
+        {
+            throw new InvalidDataException(
+                "CUE4Parse could not convert the StaticMesh inside browser-WASM.");
+        }
+
+        using (converted)
+        {
+            var candidates =
+                new List<(
+                    CStaticMeshLod Lod,
+                    int Index,
+                    int VertexCount,
+                    int IndexCount)>();
+
+            for (var index = 0;
+                 index < converted.LODs.Count;
+                 index++)
+            {
+                cancellationToken
+                    .ThrowIfCancellationRequested();
+
+                var lod =
+                    converted.LODs[index];
+
+                if (lod is null ||
+                    lod.Verts is null ||
+                    lod.Verts.Length == 0 ||
+                    lod.Indices is null)
+                {
+                    continue;
+                }
+
+                int indexCount;
+
+                try
+                {
+                    indexCount =
+                        lod.Indices.Value.Length;
+                }
+                catch
+                {
+                    continue;
+                }
+
+                if (indexCount < 3)
+                    continue;
+
+                candidates.Add(
+                    (
+                        lod,
+                        index,
+                        lod.Verts.Length,
+                        indexCount
+                    ));
+            }
+
+            if (candidates.Count == 0)
+            {
+                throw new InvalidDataException(
+                    "StaticMesh conversion produced no materialized geometry in browser-WASM.");
+            }
+
+            var selected =
+                candidates.FirstOrDefault(
+                    candidate =>
+                        candidate.VertexCount <=
+                            MaxMeshProofVertices &&
+                        candidate.IndexCount <=
+                            MaxMeshProofIndices);
+
+            if (selected.Lod is null)
+            {
+                selected =
+                    candidates
+                        .OrderBy(
+                            candidate =>
+                                candidate.VertexCount)
+                        .ThenBy(
+                            candidate =>
+                                candidate.IndexCount)
+                        .First();
+            }
+
+            if (selected.VertexCount >
+                    MaxMeshProofVertices ||
+                selected.IndexCount >
+                    MaxMeshProofIndices)
+            {
+                throw new InvalidDataException(
+                    $"The smallest usable StaticMesh LOD exceeds the browser proof budget: {selected.VertexCount} vertices / {selected.IndexCount} indices.");
+            }
+
+            var chosen =
+                selected.Lod;
+
+            var vertices =
+                chosen.Verts!;
+
+            var indices =
+                chosen.Indices!.Value;
+
+            double minX =
+                double.PositiveInfinity;
+            double minY =
+                double.PositiveInfinity;
+            double minZ =
+                double.PositiveInfinity;
+            double maxX =
+                double.NegativeInfinity;
+            double maxY =
+                double.NegativeInfinity;
+            double maxZ =
+                double.NegativeInfinity;
+
+            for (var index = 0;
+                 index < vertices.Length;
+                 index++)
+            {
+                if ((index & 4095) == 0)
+                {
+                    cancellationToken
+                        .ThrowIfCancellationRequested();
+                }
+
+                var position =
+                    vertices[index]
+                        .Position;
+
+                var x =
+                    (double)position.X;
+                var y =
+                    (double)position.Y;
+                var z =
+                    (double)position.Z;
+
+                if (!double.IsFinite(x) ||
+                    !double.IsFinite(y) ||
+                    !double.IsFinite(z))
+                {
+                    throw new InvalidDataException(
+                        "StaticMesh geometry contains non-finite vertex positions.");
+                }
+
+                minX =
+                    Math.Min(minX, x);
+                minY =
+                    Math.Min(minY, y);
+                minZ =
+                    Math.Min(minZ, z);
+                maxX =
+                    Math.Max(maxX, x);
+                maxY =
+                    Math.Max(maxY, y);
+                maxZ =
+                    Math.Max(maxZ, z);
+            }
+
+            var rawSections =
+                chosen.Sections?.Value ??
+                Array.Empty<CMeshSection>();
+
+            var materialNames =
+                rawSections
+                    .Select(
+                        section =>
+                            section.MaterialName)
+                    .Where(
+                        name =>
+                            !string.IsNullOrWhiteSpace(
+                                name))
+                    .Distinct(
+                        StringComparer.OrdinalIgnoreCase)
+                    .Take(64)
+                    .ToArray();
+
+            var materialCount =
+                rawSections
+                    .Where(
+                        section =>
+                            section.MaterialIndex >= 0)
+                    .Select(
+                        section =>
+                            section.MaterialIndex)
+                    .Distinct()
+                    .Count();
+
+            var sparseBytes =
+                sparseBackings
+                    .Sum(
+                        backing =>
+                            backing.StoredBytes);
+
+            if (sparseBytes <= 0 ||
+                sparseBytes >
+                    MaxSparseBytes)
+            {
+                throw new InvalidDataException(
+                    $"The sparse IoStore working set is outside the browser memory budget: {sparseBytes} bytes.");
+            }
+
+            var lodIndex =
+                chosen.IsNanite
+                    ? -1
+                    : selected.Index;
+
+            var proof =
+                JsonSerializer.Serialize(
+                    new
+                    {
+                        path =
+                            canonicalPath,
+                        container =
+                            containerName,
+                        lodIndex,
+                        isNanite =
+                            chosen.IsNanite,
+                        vertexCount =
+                            vertices.Length,
+                        indexCount =
+                            indices.Length,
+                        triangleCount =
+                            indices.Length / 3,
+                        sectionCount =
+                            rawSections.Length,
+                        materialCount,
+                        materialNames,
+                        bounds =
+                            new
+                            {
+                                min =
+                                    new[]
+                                    {
+                                        minX,
+                                        minY,
+                                        minZ
+                                    },
+                                max =
+                                    new[]
+                                    {
+                                        maxX,
+                                        maxY,
+                                        maxZ
+                                    }
+                            },
+                        sparseBytes
+                    });
+
+            Console.WriteLine(
+                $"RUNTIME_STATICMESH_BROWSER_OK|{canonicalPath}|{containerName}|lod={lodIndex}|verts={vertices.Length}|indices={indices.Length}|sections={rawSections.Length}|materials={materialCount}|nanite={chosen.IsNanite}|sparse={sparseBytes}");
+
+            TexturePackageProbe.MeshProof(
+                proof);
+        }
     }
 
     private static int SelectPreviewMip(
