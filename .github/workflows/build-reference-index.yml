@@ -104,6 +104,7 @@ jobs:
             -- web/reference-index
 
           test -s web/location-index/manifest.json
+          test -s web/package-id-index/manifest.json
           test -s web/asset-list/manifest.json
           test -s web/asset-list/fortnite_assets.gz
 
@@ -115,6 +116,25 @@ jobs:
           manifest = json.loads(
               Path("web/asset-list/manifest.json").read_text(encoding="utf-8")
           )
+          location_manifest = json.loads(
+              Path("web/location-index/manifest.json").read_text(encoding="utf-8")
+          )
+          package_id_manifest = json.loads(
+              Path("web/package-id-index/manifest.json").read_text(encoding="utf-8")
+          )
+
+          if package_id_manifest.get("schema") != "novasparx.package-id-locations.v1":
+              raise SystemExit("Unexpected package-id index schema.")
+          if package_id_manifest.get("keyEncoding") != "fpackageid-hex16":
+              raise SystemExit("Unexpected package-id key encoding.")
+          if package_id_manifest.get("hash") != "fpackageid-low-byte":
+              raise SystemExit("Unexpected package-id shard strategy.")
+          if package_id_manifest.get("valueProperties") != ["path", "toc"]:
+              raise SystemExit("Unexpected package-id value schema.")
+          if int(package_id_manifest.get("entries") or 0) != int(location_manifest.get("entries") or 0):
+              raise SystemExit("Package-id index count does not match location index.")
+          if int(package_id_manifest.get("shards") or 0) < 200:
+              raise SystemExit("Package-id index produced unexpectedly few shards.")
 
           if manifest.get("schema") != "novasparx.asset-list.v1":
               raise SystemExit("Unexpected asset-list schema.")
@@ -171,10 +191,12 @@ jobs:
           mkdir -p \
             "$generated/reference-index" \
             "$generated/location-index" \
+            "$generated/package-id-index" \
             "$generated/asset-list"
 
           cp -a web/reference-index/. "$generated/reference-index/"
           cp -a web/location-index/. "$generated/location-index/"
+          cp -a web/package-id-index/. "$generated/package-id-index/"
           cp -a web/asset-list/. "$generated/asset-list/"
 
           git fetch origin main
@@ -183,15 +205,18 @@ jobs:
           rm -rf \
             web/reference-index \
             web/location-index \
+            web/package-id-index \
             web/asset-list
 
           mkdir -p \
             web/reference-index \
             web/location-index \
+            web/package-id-index \
             web/asset-list
 
           cp -a "$generated/reference-index"/. web/reference-index/
           cp -a "$generated/location-index"/. web/location-index/
+          cp -a "$generated/package-id-index"/. web/package-id-index/
           cp -a "$generated/asset-list"/. web/asset-list/
 
           git config user.name "github-actions[bot]"
@@ -200,6 +225,7 @@ jobs:
           git add \
             web/reference-index \
             web/location-index \
+            web/package-id-index \
             web/asset-list
 
           if git diff --cached --quiet; then
