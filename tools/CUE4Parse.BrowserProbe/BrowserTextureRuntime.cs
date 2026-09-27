@@ -14,7 +14,6 @@ using CUE4Parse.UE4.Versions;
 using CUE4Parse.UE4.VirtualFileSystem;
 using CUE4Parse_Conversion.Textures;
 using CUE4Parse_Conversion.Meshes;
-using CUE4Parse_Conversion.Meshes.PSK;
 using EpicManifestParser;
 using EpicManifestParser.UE;
 
