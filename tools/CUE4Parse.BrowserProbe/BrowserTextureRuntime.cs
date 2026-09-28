@@ -34,6 +34,7 @@ internal static class BrowserTextureRuntime
         typeof(UTexture2D))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(UStaticMesh))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(UMaterialInstanceConstant))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors, typeof(FMaterialInstanceBasePropertyOverrides))]
     public static async Task RunAsync(
         string assetPath,
         string containerToc,
