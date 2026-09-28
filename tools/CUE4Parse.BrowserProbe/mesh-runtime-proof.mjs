@@ -24,7 +24,7 @@ export async function proveMesh(page, manifestUrl, chunkBase) {
             const hash=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('').toUpperCase();
             finish(null,{path:geometry.path,lodIndex:geometry.lodIndex,vertexCount:geometry.positions.byteLength/12,indexCount:geometry.indices.byteLength/4,
               positionsSha256:await hash(geometry.positions),indicesSha256:await hash(geometry.indices),uv0Sha256:await hash(geometry.uv0),
-              materialSlots:geometry.materialSlotCount,materialPaths:geometry.materialPaths});
+              materialSlots:geometry.materialSlotCount,materialPaths:geometry.materialPaths,materialMetadata:geometry.materialMetadata});
           }catch(e){finish(e);}
         }
       };
@@ -34,6 +34,12 @@ export async function proveMesh(page, manifestUrl, chunkBase) {
   assert.deepEqual(actual.materialPaths,reference.materialPaths,'materialPaths');
   assert.equal(actual.materialPaths.length,actual.materialSlots,'material path count');
   assert.ok(actual.materialPaths.some(Boolean),'Mesh has no resolved material path');
+  assert.deepEqual(actual.materialMetadata,reference.materialMetadata,'materialMetadata');
+  assert.equal(actual.materialMetadata.length,actual.materialSlots,'material metadata count');
+  assert.ok(actual.materialMetadata.every(material => material.exportType === 'MaterialInstanceConstant'),'Unexpected Mesh material type');
+  assert.ok(actual.materialMetadata.some(material =>
+    material.textureParameters.length + material.vectorParameters.length + material.scalarParameters.length > 0
+  ),'Mesh material exposed no local parameters');
   const rendered=await page.evaluate(async()=>{
     const m=globalThis.meshProofGeometry;
     const result=await window.NovaSparxRenderer.render({
