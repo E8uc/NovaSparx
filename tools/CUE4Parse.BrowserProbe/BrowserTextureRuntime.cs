@@ -526,6 +526,128 @@ internal static class BrowserTextureRuntime
             cancellationToken.ThrowIfCancellationRequested();
             if (rootObject is not UStaticMesh mesh)
                 throw new InvalidDataException($"Expected StaticMesh, received {rootObject.ExportType}");
+
+            if (mesh.Owner is not IoPackage meshPackage)
+                throw new InvalidDataException("StaticMesh owner is not an IoStore package.");
+
+            var containerHeader =
+                targetReader.ContainerHeader
+                ?? throw new InvalidDataException("Target IoStore container header is unavailable.");
+
+            var targetPackageId =
+                targetEntry
+                    .ChunkId
+                    .AsPackageId();
+
+            var storeEntryIndex =
+                Array.IndexOf(
+                    containerHeader.PackageIds,
+                    targetPackageId);
+
+            if (storeEntryIndex < 0 ||
+                storeEntryIndex >= containerHeader.StoreEntries.Length)
+            {
+                throw new InvalidDataException(
+                    "StaticMesh package store entry is unavailable.");
+            }
+
+            var importedPackageIds =
+                containerHeader
+                    .StoreEntries[storeEntryIndex]
+                    .ImportedPackages;
+
+            var materialChunkIds =
+                new HashSet<FIoChunkId>();
+
+            foreach (var material in mesh.Materials)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                if (material is null ||
+                    material.IsNull ||
+                    !material.IsImport)
+                {
+                    continue;
+                }
+
+                if (!ReferenceEquals(
+                        material.Owner,
+                        meshPackage))
+                {
+                    throw new InvalidDataException(
+                        "StaticMesh material reference owner does not match the Mesh package.");
+                }
+
+                var importMapIndex =
+                    -material.Index - 1;
+
+                if (importMapIndex < 0 ||
+                    importMapIndex >= meshPackage.ImportMap.Length)
+                {
+                    throw new InvalidDataException(
+                        "StaticMesh material import index is outside the package import map.");
+                }
+
+                var objectIndex =
+                    meshPackage
+                        .ImportMap[importMapIndex];
+
+                if (!objectIndex.IsPackageImport)
+                {
+                    continue;
+                }
+
+                var packageImport =
+                    objectIndex
+                        .AsPackageImportRef;
+
+                if (packageImport.ImportedPackageIndex >=
+                    importedPackageIds.Length)
+                {
+                    throw new InvalidDataException(
+                        "StaticMesh material imported-package index is outside the package store entry.");
+                }
+
+                var importedPackageId =
+                    importedPackageIds[
+                        packageImport
+                            .ImportedPackageIndex];
+
+                if (!targetReader
+                        .PackageIdIndex
+                        .TryGetValue(
+                            importedPackageId,
+                            out var importedFile) ||
+                    importedFile is not FIoStoreEntry importedEntry)
+                {
+                    throw new InvalidDataException(
+                        $"StaticMesh material package {importedPackageId} is not present in the mounted target IoStore container.");
+                }
+
+                if (!ReferenceEquals(
+                        importedEntry.IoStoreReader,
+                        targetReader))
+                {
+                    throw new InvalidDataException(
+                        "StaticMesh material package resolved outside the target IoStore container.");
+                }
+
+                materialChunkIds.Add(
+                    importedEntry.ChunkId);
+            }
+
+            if (materialChunkIds.Count > 0)
+            {
+                await WarmChunksAsync(
+                    targetReader,
+                    targetTocFile.FileName,
+                    materialChunkIds,
+                    files,
+                    BackingFor,
+                    targetKey,
+                    cancellationToken);
+            }
+
             BrowserMeshOutput.Emit(mesh, canonicalPath, cancellationToken);
             return;
         }
