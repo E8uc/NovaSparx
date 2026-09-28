@@ -3,9 +3,17 @@ on:
   workflow_dispatch:
   push:
     branches: ["codex/mesh-browser-proof"]
-    paths: ["tools/NovaSparx.MeshFixture/**", ".github/workflows/mesh-package-probe.yml"]
+    paths:
+      - "tools/NovaSparx.MeshFixture/**"
+      - "tools/CUE4Parse.BrowserProbe/**"
+      - "tools/NovaSparx.ReferenceIndex/**"
+      - ".github/workflows/mesh-package-probe.yml"
   pull_request:
-    paths: ["tools/NovaSparx.MeshFixture/**", ".github/workflows/mesh-package-probe.yml"]
+    paths:
+      - "tools/NovaSparx.MeshFixture/**"
+      - "tools/CUE4Parse.BrowserProbe/**"
+      - "tools/NovaSparx.ReferenceIndex/**"
+      - ".github/workflows/mesh-package-probe.yml"
 permissions:
   contents: read
 jobs:
