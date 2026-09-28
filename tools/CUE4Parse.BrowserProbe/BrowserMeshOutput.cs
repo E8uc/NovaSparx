@@ -2,6 +2,7 @@ using System.Runtime.InteropServices.JavaScript;
 using System.Text.Json;
 using CUE4Parse.UE4.Assets.Exports.StaticMesh;
 using CUE4Parse.UE4.Assets.Exports.Material;
+using CUE4Parse.UE4.Objects.UObject;
 
 internal static partial class BrowserMeshOutput
 {
@@ -20,7 +21,7 @@ internal static partial class BrowserMeshOutput
     [JSImport("render", "mesh-view")]
     private static partial void Render(string geometry);
 
-    public static void Emit(UStaticMesh mesh, string path, CancellationToken token)
+    public static void Emit(UStaticMesh mesh, string path, CancellationToken token, Func<FPackageIndex, string?>? resolveReferencePath = null)
     {
         var lods = mesh.RenderData?.LODs ?? throw new InvalidDataException("Mesh has no render data");
         var lodIndex = Array.FindIndex(lods, lod => !lod.SkipLod && lod.PositionVertexBuffer!.Verts.Length > 0);
@@ -87,11 +88,20 @@ internal static partial class BrowserMeshOutput
 
                 var textureParameters = instance.TextureParameterValues
                     .Where(parameter => parameter.ParameterValue is not null)
-                    .Select(parameter => new TextureParameterMetadata(
-                        parameter.Name,
-                        parameter.ParameterValue!.ResolvedObject?.GetPathName() ?? string.Empty,
-                        parameter.ParameterValue.Index,
-                        parameter.ParameterValue.IsImport))
+                    .Select(parameter =>
+                    {
+                        var reference = parameter.ParameterValue!;
+                        var resolvedPath = reference.ResolvedObject?.GetPathName() ?? string.Empty;
+
+                        if (string.IsNullOrWhiteSpace(resolvedPath) && resolveReferencePath is not null)
+                            resolvedPath = resolveReferencePath(reference) ?? string.Empty;
+
+                        return new TextureParameterMetadata(
+                            parameter.Name,
+                            resolvedPath,
+                            reference.Index,
+                            reference.IsImport);
+                    })
                     .OrderBy(parameter => parameter.Name, StringComparer.OrdinalIgnoreCase)
                     .ThenBy(parameter => parameter.Index)
                     .ToArray();
