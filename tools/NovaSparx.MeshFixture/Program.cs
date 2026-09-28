@@ -55,34 +55,65 @@ var targetReader = (IoStoreReader)entry.IoStoreReader;
 var containerHeader = targetReader.ContainerHeader
     ?? throw new InvalidDataException("Target IoStore container header is unavailable.");
 
+bool TryResolveImportedPackageId(
+    FPackageIndex reference,
+    out FPackageId importedPackageId)
+{
+    importedPackageId = default;
+
+    if (!reference.IsImport || reference.Owner is not CUE4Parse.UE4.Assets.IoPackage ownerPackage)
+        return false;
+
+    var importMapIndex = -reference.Index - 1;
+    if (importMapIndex < 0 || importMapIndex >= ownerPackage.ImportMap.Length)
+        return false;
+
+    var objectIndex = ownerPackage.ImportMap[importMapIndex];
+    if (!objectIndex.IsPackageImport)
+        return false;
+
+    var ownerPackageId = FPackageId.FromName(ownerPackage.Name);
+
+    CUE4Parse.UE4.IO.Objects.FFilePackageStoreEntry? ownerStoreEntry = null;
+
+    var ownerStoreIndex = Array.IndexOf(containerHeader.PackageIds, ownerPackageId);
+    if (ownerStoreIndex >= 0 && ownerStoreIndex < containerHeader.StoreEntries.Length)
+    {
+        ownerStoreEntry = containerHeader.StoreEntries[ownerStoreIndex];
+    }
+    else
+    {
+        var optionalStoreIndex = Array.IndexOf(containerHeader.OptionalSegmentPackageIds, ownerPackageId);
+        if (optionalStoreIndex >= 0 && optionalStoreIndex < containerHeader.OptionalSegmentStoreEntries.Length)
+            ownerStoreEntry = containerHeader.OptionalSegmentStoreEntries[optionalStoreIndex];
+    }
+
+    if (ownerStoreEntry is null)
+        return false;
+
+    var packageImport = objectIndex.AsPackageImportRef;
+    var ownerImports = ownerStoreEntry.ImportedPackages;
+    if (packageImport.ImportedPackageIndex >= ownerImports.Length)
+        return false;
+
+    importedPackageId = ownerImports[packageImport.ImportedPackageIndex];
+    return true;
+}
+
+string? ResolveReferencePackageId(FPackageIndex reference) =>
+    TryResolveImportedPackageId(reference, out var packageId)
+        ? packageId.id.ToString("x16")
+        : null;
+
 string? ResolveReferencePath(FPackageIndex reference)
 {
     var direct = reference.ResolvedObject?.GetPathName() ?? string.Empty;
     if (!string.IsNullOrWhiteSpace(direct))
         return direct;
 
-    if (!reference.IsImport || reference.Owner is not CUE4Parse.UE4.Assets.IoPackage ownerPackage)
+    if (!TryResolveImportedPackageId(reference, out var importedPackageId))
         return null;
 
-    var importMapIndex = -reference.Index - 1;
-    if (importMapIndex < 0 || importMapIndex >= ownerPackage.ImportMap.Length)
-        return null;
-
-    var objectIndex = ownerPackage.ImportMap[importMapIndex];
-    if (!objectIndex.IsPackageImport)
-        return null;
-
-    var ownerPackageId = FPackageId.FromName(ownerPackage.Name);
-    var ownerStoreIndex = Array.IndexOf(containerHeader.PackageIds, ownerPackageId);
-    if (ownerStoreIndex < 0 || ownerStoreIndex >= containerHeader.StoreEntries.Length)
-        return null;
-
-    var packageImport = objectIndex.AsPackageImportRef;
-    var ownerImports = containerHeader.StoreEntries[ownerStoreIndex].ImportedPackages;
-    if (packageImport.ImportedPackageIndex >= ownerImports.Length)
-        return null;
-
-    var importedPackageId = ownerImports[packageImport.ImportedPackageIndex];
     if (!targetReader.PackageIdIndex.TryGetValue(importedPackageId, out var importedFile) ||
         importedFile is not FIoStoreEntry importedEntry)
         return null;
@@ -139,6 +170,7 @@ var materialMetadata = mesh.Materials
                 {
                     name = parameter.Name,
                     path = ResolveReferencePath(parameter.ParameterValue!) ?? string.Empty,
+                    packageId = ResolveReferencePackageId(parameter.ParameterValue!) ?? string.Empty,
                     index = parameter.ParameterValue.Index,
                     isImport = parameter.ParameterValue.IsImport
                 })
