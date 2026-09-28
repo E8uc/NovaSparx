@@ -121,4 +121,5 @@ jobs:
             mesh-reference.json
             browser-runtime-proof.json
             real-mesh-geometry.png
+            real-mesh-material.png
           if-no-files-found: ignore
