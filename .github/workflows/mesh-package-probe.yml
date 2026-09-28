@@ -11,7 +11,7 @@ permissions:
 jobs:
   reference:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -41,9 +41,37 @@ jobs:
             args+=("-p:CUE4ParseSourceProject=$GITHUB_WORKSPACE/tools/upstream-cue4parse/CUE4Parse/CUE4Parse.csproj" "-p:CUE4PARSE_SKIP_NATIVE=true")
           fi
           dotnet run --project tools/NovaSparx.MeshFixture/NovaSparx.MeshFixture.csproj --configuration Release "${args[@]}" -- mesh-reference.json
+      - name: Install browser WASM workload
+        run: dotnet workload install wasm-tools
+      - name: Publish Mesh browser runtime
+        env:
+          PROBE_SOURCE: ${{ matrix.source }}
+        shell: bash
+        run: |
+          args=()
+          if [[ "$PROBE_SOURCE" == "master" ]]; then
+            args+=("-p:CUE4ParseSourceProject=$GITHUB_WORKSPACE/tools/upstream-cue4parse/CUE4Parse/CUE4Parse.csproj" "-p:CUE4PARSE_SKIP_NATIVE=true")
+          fi
+          dotnet publish tools/CUE4Parse.BrowserProbe/CUE4Parse.BrowserProbe.csproj -c Release "${args[@]}"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Run real Mesh Worker in Chromium
+        shell: bash
+        env:
+          MESH_ONLY: "1"
+        run: |
+          npm install --no-save --package-lock=false playwright@1.62.1
+          npx playwright install --with-deps chromium
+          dotnet_js=$(find tools/CUE4Parse.BrowserProbe/bin/Release/net10.0 -path '*/_framework/dotnet.js' -print -quit)
+          bundle=$(dirname "$(dirname "$dotnet_js")")
+          cp tools/CUE4Parse.BrowserProbe/worker.js "$bundle/worker.js"
+          node tools/CUE4Parse.BrowserProbe/runtime.test.mjs "$bundle"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: real-mesh-reference-${{ matrix.source }}
-          path: mesh-reference.json
+          path: |
+            mesh-reference.json
+            browser-runtime-proof.json
           if-no-files-found: ignore

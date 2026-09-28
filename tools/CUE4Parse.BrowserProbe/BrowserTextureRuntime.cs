@@ -5,6 +5,7 @@ using CUE4Parse.Encryption.Aes;
 using CUE4Parse.FileProvider;
 using CUE4Parse.UE4.Assets;
 using CUE4Parse.UE4.Assets.Exports.Texture;
+using CUE4Parse.UE4.Assets.Exports.StaticMesh;
 using CUE4Parse.UE4.IO;
 using CUE4Parse.UE4.IO.Objects;
 using CUE4Parse.UE4.Readers;
@@ -30,6 +31,7 @@ internal static class BrowserTextureRuntime
     [DynamicDependency(
         DynamicallyAccessedMemberTypes.PublicParameterlessConstructor,
         typeof(UTexture2D))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(UStaticMesh))]
     public static async Task RunAsync(
         string assetPath,
         string containerToc,
@@ -38,7 +40,8 @@ internal static class BrowserTextureRuntime
         string mappingsApiUrl,
         string aesApiUrl,
         int maxPreviewSize,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool resolveMesh = false)
     {
         if (!OperatingSystem.IsBrowser())
             throw new PlatformNotSupportedException(
@@ -234,7 +237,10 @@ internal static class BrowserTextureRuntime
 
         var versions =
             new VersionContainer(
-                EGame.GAME_UE6_0);
+                EGame.GAME_UE6_0,
+                optionOverrides: resolveMesh
+                    ? new Dictionary<string, bool> { ["StaticMesh.KeepMobileMinLODSettingOnDesktop"] = true }
+                    : null);
 
         var sparse =
             new Dictionary<
@@ -480,6 +486,7 @@ internal static class BrowserTextureRuntime
             new BrowserMemoryMappings(
                 mappingBytes);
 
+        if (resolveMesh) ObjectTypeRegistry.RegisterClass("StaticMesh", typeof(UStaticMesh));
         ObjectTypeRegistry.RegisterClass(
             "Texture2D",
             typeof(UTexture2D));
@@ -513,6 +520,15 @@ internal static class BrowserTextureRuntime
                     targetEntry)
                 .GetExport(
                     objectName);
+
+        if (resolveMesh)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (rootObject is not UStaticMesh mesh)
+                throw new InvalidDataException($"Expected StaticMesh, received {rootObject.ExportType}");
+            BrowserMeshOutput.Emit(mesh, canonicalPath, cancellationToken);
+            return;
+        }
 
         if (rootObject is not UTexture2D texture)
         {
