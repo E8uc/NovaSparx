@@ -681,34 +681,96 @@ internal static class BrowserTextureRuntime
                     cancellationToken);
             }
 
+            bool TryResolveImportedPackageId(
+                CUE4Parse.UE4.Objects.UObject.FPackageIndex reference,
+                out FPackageId importedPackageId)
+            {
+                importedPackageId = default;
+
+                if (!reference.IsImport || reference.Owner is not IoPackage ownerPackage)
+                    return false;
+
+                var importMapIndex = -reference.Index - 1;
+                if (importMapIndex < 0 || importMapIndex >= ownerPackage.ImportMap.Length)
+                    return false;
+
+                var objectIndex = ownerPackage.ImportMap[importMapIndex];
+                if (!objectIndex.IsPackageImport)
+                    return false;
+
+                var ownerPackageId = FPackageId.FromName(ownerPackage.Name);
+
+                CUE4Parse.UE4.IO.Objects.FFilePackageStoreEntry? ownerStoreEntry = null;
+
+                var ownerStoreIndex =
+                    Array.IndexOf(
+                        containerHeader.PackageIds,
+                        ownerPackageId);
+
+                if (ownerStoreIndex >= 0 &&
+                    ownerStoreIndex < containerHeader.StoreEntries.Length)
+                {
+                    ownerStoreEntry =
+                        containerHeader.StoreEntries[
+                            ownerStoreIndex];
+                }
+                else
+                {
+                    var optionalStoreIndex =
+                        Array.IndexOf(
+                            containerHeader.OptionalSegmentPackageIds,
+                            ownerPackageId);
+
+                    if (optionalStoreIndex >= 0 &&
+                        optionalStoreIndex < containerHeader.OptionalSegmentStoreEntries.Length)
+                    {
+                        ownerStoreEntry =
+                            containerHeader.OptionalSegmentStoreEntries[
+                                optionalStoreIndex];
+                    }
+                }
+
+                if (ownerStoreEntry is null)
+                    return false;
+
+                var packageImport =
+                    objectIndex
+                        .AsPackageImportRef;
+
+                var ownerImports =
+                    ownerStoreEntry
+                        .ImportedPackages;
+
+                if (packageImport.ImportedPackageIndex >= ownerImports.Length)
+                    return false;
+
+                importedPackageId =
+                    ownerImports[
+                        packageImport
+                            .ImportedPackageIndex];
+
+                return true;
+            }
+
+            string? ResolveReferencePackageId(
+                CUE4Parse.UE4.Objects.UObject.FPackageIndex reference)
+            {
+                return TryResolveImportedPackageId(
+                    reference,
+                    out var importedPackageId)
+                    ? importedPackageId.id.ToString("x16")
+                    : null;
+            }
+
             string? ResolveReferencePath(CUE4Parse.UE4.Objects.UObject.FPackageIndex reference)
             {
                 var direct = reference.ResolvedObject?.GetPathName() ?? string.Empty;
                 if (!string.IsNullOrWhiteSpace(direct))
                     return direct;
 
-                if (!reference.IsImport || reference.Owner is not IoPackage ownerPackage)
+                if (!TryResolveImportedPackageId(reference, out var importedPackageId))
                     return null;
 
-                var importMapIndex = -reference.Index - 1;
-                if (importMapIndex < 0 || importMapIndex >= ownerPackage.ImportMap.Length)
-                    return null;
-
-                var objectIndex = ownerPackage.ImportMap[importMapIndex];
-                if (!objectIndex.IsPackageImport)
-                    return null;
-
-                var ownerPackageId = FPackageId.FromName(ownerPackage.Name);
-                var ownerStoreIndex = Array.IndexOf(containerHeader.PackageIds, ownerPackageId);
-                if (ownerStoreIndex < 0 || ownerStoreIndex >= containerHeader.StoreEntries.Length)
-                    return null;
-
-                var packageImport = objectIndex.AsPackageImportRef;
-                var ownerImports = containerHeader.StoreEntries[ownerStoreIndex].ImportedPackages;
-                if (packageImport.ImportedPackageIndex >= ownerImports.Length)
-                    return null;
-
-                var importedPackageId = ownerImports[packageImport.ImportedPackageIndex];
                 if (!targetReader.PackageIdIndex.TryGetValue(importedPackageId, out var importedFile) ||
                     importedFile is not FIoStoreEntry importedEntry)
                     return null;
@@ -724,7 +786,8 @@ internal static class BrowserTextureRuntime
                 mesh,
                 canonicalPath,
                 cancellationToken,
-                ResolveReferencePath);
+                ResolveReferencePath,
+                ResolveReferencePackageId);
             return;
         }
 
