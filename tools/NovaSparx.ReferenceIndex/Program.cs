@@ -220,6 +220,11 @@ var assetListOutputDirectory =
         generatedRoot,
         "asset-list");
 
+var visualOutputDirectory =
+    Path.Combine(
+        generatedRoot,
+        "visual-index");
+
 var canonicalAssetPaths =
     new SortedSet<string>(
         StringComparer.OrdinalIgnoreCase);
@@ -1231,9 +1236,355 @@ static bool IsBlueprintClass(
                        StringComparison.OrdinalIgnoreCase);
         });
 
+static bool IsMaterialClass(
+    IReadOnlyCollection<string>? classes) =>
+    classes is not null &&
+    classes.Any(
+        value =>
+            ClassLeaf(value)
+                .StartsWith(
+                    "Material",
+                    StringComparison.OrdinalIgnoreCase));
+
+static bool IsTexture2DClass(
+    IReadOnlyCollection<string>? classes) =>
+    classes is not null &&
+    classes.Any(
+        value =>
+            ClassLeaf(value)
+                .Equals(
+                    "Texture2D",
+                    StringComparison.OrdinalIgnoreCase));
+
 var nodes =
     registry
         .PreallocatedDependsNodeDataBuffers;
+
+var nodeIndexByPackage =
+    new Dictionary<
+        string,
+        int>(
+            StringComparer.OrdinalIgnoreCase);
+
+for (
+    var index = 0;
+    index < nodes.Length;
+    index++)
+{
+    var packageName =
+        nodes[index]
+            .Identifier
+            ?.PackageName
+            .Text;
+
+    if (
+        !string.IsNullOrWhiteSpace(
+            packageName) &&
+        !nodeIndexByPackage.ContainsKey(
+            packageName))
+    {
+        nodeIndexByPackage[
+            packageName] =
+            index;
+    }
+}
+
+string? CanonicalPathForPackage(
+    string packageName)
+{
+    var packageId =
+        FPackageId
+            .FromName(
+                packageName)
+            .id
+            .ToString(
+                "x16");
+
+    return
+        packageIdLocations
+            .TryGetValue(
+                packageId,
+                out var location) &&
+        location.Length >= 1
+            ? location[0]
+            : null;
+}
+
+var materialTextureCache =
+    new Dictionary<
+        string,
+        string[]>(
+            StringComparer.OrdinalIgnoreCase);
+
+string[] ResolveMaterialTextures(
+    string materialPackage,
+    HashSet<string> visiting,
+    int depth = 0)
+{
+    if (
+        materialTextureCache
+            .TryGetValue(
+                materialPackage,
+                out var cached))
+    {
+        return cached;
+    }
+
+    if (
+        depth >= 8 ||
+        !visiting.Add(
+            materialPackage) ||
+        !nodeIndexByPackage.TryGetValue(
+            materialPackage,
+            out var materialIndex))
+    {
+        return [];
+    }
+
+    var textures =
+        new SortedSet<string>(
+            StringComparer.OrdinalIgnoreCase);
+
+    foreach (
+        var dependencyIndex
+        in nodes[
+                materialIndex]
+            .PackageDependencies)
+    {
+        if (
+            dependencyIndex < 0 ||
+            dependencyIndex >=
+                nodes.Length)
+        {
+            continue;
+        }
+
+        var dependencyPackage =
+            nodes[
+                dependencyIndex]
+                .Identifier
+                ?.PackageName
+                .Text;
+
+        if (
+            string.IsNullOrWhiteSpace(
+                dependencyPackage) ||
+            !classByPackage.TryGetValue(
+                dependencyPackage,
+                out var dependencyClasses))
+        {
+            continue;
+        }
+
+        if (
+            IsTexture2DClass(
+                dependencyClasses))
+        {
+            var texturePath =
+                CanonicalPathForPackage(
+                    dependencyPackage);
+
+            if (
+                !string.IsNullOrWhiteSpace(
+                    texturePath))
+            {
+                textures.Add(
+                    texturePath);
+            }
+
+            continue;
+        }
+
+        if (
+            IsMaterialClass(
+                dependencyClasses))
+        {
+            foreach (
+                var texturePath
+                in ResolveMaterialTextures(
+                    dependencyPackage,
+                    visiting,
+                    depth + 1))
+            {
+                textures.Add(
+                    texturePath);
+
+                if (
+                    textures.Count >=
+                    64)
+                {
+                    break;
+                }
+            }
+        }
+
+        if (
+            textures.Count >=
+            64)
+        {
+            break;
+        }
+    }
+
+    visiting.Remove(
+        materialPackage);
+
+    var result =
+        textures
+            .Take(
+                64)
+            .ToArray();
+
+    materialTextureCache[
+        materialPackage] =
+        result;
+
+    return result;
+}
+
+var meshToTextures =
+    new Dictionary<
+        string,
+        SortedSet<string>>(
+            StringComparer.OrdinalIgnoreCase);
+
+var visualMaterialLinks =
+    0;
+
+for (
+    var index = 0;
+    index < nodes.Length;
+    index++)
+{
+    var node =
+        nodes[index];
+
+    var meshPackage =
+        node.Identifier
+            ?.PackageName
+            .Text;
+
+    if (
+        string.IsNullOrWhiteSpace(
+            meshPackage) ||
+        !classByPackage.TryGetValue(
+            meshPackage,
+            out var meshClasses) ||
+        !IsMeshClass(
+            meshClasses))
+    {
+        continue;
+    }
+
+    var meshPath =
+        CanonicalPathForPackage(
+            meshPackage);
+
+    if (
+        string.IsNullOrWhiteSpace(
+            meshPath))
+    {
+        continue;
+    }
+
+    var textures =
+        new SortedSet<string>(
+            StringComparer.OrdinalIgnoreCase);
+
+    foreach (
+        var dependencyIndex
+        in node.PackageDependencies)
+    {
+        if (
+            dependencyIndex < 0 ||
+            dependencyIndex >=
+                nodes.Length)
+        {
+            continue;
+        }
+
+        var dependencyPackage =
+            nodes[
+                dependencyIndex]
+                .Identifier
+                ?.PackageName
+                .Text;
+
+        if (
+            string.IsNullOrWhiteSpace(
+                dependencyPackage) ||
+            !classByPackage.TryGetValue(
+                dependencyPackage,
+                out var dependencyClasses))
+        {
+            continue;
+        }
+
+        if (
+            IsTexture2DClass(
+                dependencyClasses))
+        {
+            var texturePath =
+                CanonicalPathForPackage(
+                    dependencyPackage);
+
+            if (
+                !string.IsNullOrWhiteSpace(
+                    texturePath))
+            {
+                textures.Add(
+                    texturePath);
+            }
+
+            continue;
+        }
+
+        if (
+            !IsMaterialClass(
+                dependencyClasses))
+        {
+            continue;
+        }
+
+        visualMaterialLinks++;
+
+        foreach (
+            var texturePath
+            in ResolveMaterialTextures(
+                dependencyPackage,
+                new HashSet<string>(
+                    StringComparer.OrdinalIgnoreCase)))
+        {
+            textures.Add(
+                texturePath);
+
+            if (
+                textures.Count >=
+                64)
+            {
+                break;
+            }
+        }
+
+        if (
+            textures.Count >=
+            64)
+        {
+            break;
+        }
+    }
+
+    if (
+        textures.Count > 0)
+    {
+        meshToTextures[
+            meshPath] =
+            textures;
+    }
+}
+
+Console.WriteLine(
+    $"VISUAL_DEPENDENCY_GRAPH|meshes={meshToTextures.Count}|materials={materialTextureCache.Count}|materialLinks={visualMaterialLinks}");
 
 var meshToBlueprints =
     new Dictionary<
@@ -1412,6 +1763,7 @@ WriteShardsAsync(
     IReadOnlyDictionary<
         string,
         SortedSet<string>> source,
+    string schema,
     string valueProperty,
     JsonSerializerOptions options,
     CancellationToken cancellationToken)
@@ -1483,7 +1835,7 @@ WriteShardsAsync(
                 object?>
             {
                 ["schema"] =
-                    "novasparx.asset-references.v1",
+                    schema,
 
                 ["valueProperty"] =
                     valueProperty,
@@ -1515,6 +1867,7 @@ var meshStats =
     await WriteShardsAsync(
         meshShardDirectory,
         meshToBlueprints,
+        "novasparx.asset-references.v1",
         "blueprints",
         jsonOptions,
         timeout.Token);
@@ -1523,6 +1876,7 @@ var blueprintStats =
     await WriteShardsAsync(
         blueprintShardDirectory,
         blueprintToMeshes,
+        "novasparx.asset-references.v1",
         "meshes",
         jsonOptions,
         timeout.Token);
@@ -1597,3 +1951,87 @@ Directory.Move(
 
 Console.WriteLine(
     $"Reference index written to {outputDirectory}.");
+
+var visualTemporary =
+    visualOutputDirectory +
+    ".tmp";
+
+if (
+    Directory.Exists(
+        visualTemporary))
+{
+    Directory.Delete(
+        visualTemporary,
+        recursive: true);
+}
+
+Directory.CreateDirectory(
+    visualTemporary);
+
+var visualStats =
+    await WriteShardsAsync(
+        visualTemporary,
+        meshToTextures,
+        "novasparx.visual-textures.v1",
+        "textures",
+        jsonOptions,
+        timeout.Token);
+
+var visualManifest =
+    new
+    {
+        schema =
+            "novasparx.visual-textures.v1",
+
+        builtAt =
+            DateTimeOffset.UtcNow,
+
+        fortniteVersion =
+            version,
+
+        hash =
+            "fnv1a32-low-byte",
+
+        entries =
+            visualStats.Entries,
+
+        bytes =
+            visualStats.Bytes,
+
+        path =
+            "{shard}.json.gz",
+
+        valueProperty =
+            "textures"
+    };
+
+await File.WriteAllTextAsync(
+    Path.Combine(
+        visualTemporary,
+        "manifest.json"),
+    JsonSerializer.Serialize(
+        visualManifest,
+        new JsonSerializerOptions
+        {
+            PropertyNamingPolicy =
+                JsonNamingPolicy.CamelCase,
+            WriteIndented =
+                true
+        }),
+    timeout.Token);
+
+if (
+    Directory.Exists(
+        visualOutputDirectory))
+{
+    Directory.Delete(
+        visualOutputDirectory,
+        recursive: true);
+}
+
+Directory.Move(
+    visualTemporary,
+    visualOutputDirectory);
+
+Console.WriteLine(
+    $"VISUAL_TEXTURE_INDEX|meshes={visualStats.Entries}|bytes={visualStats.Bytes}|path={visualOutputDirectory}");
