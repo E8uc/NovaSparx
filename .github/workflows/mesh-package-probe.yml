@@ -12,16 +12,35 @@ jobs:
   reference:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        source: [release, master]
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        if: matrix.source == 'master'
+        with:
+          repository: FabianFG/CUE4Parse
+          ref: eecbd416f358460e8552de93b4f6157ddd673a85
+          path: tools/upstream-cue4parse
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "10.0.x"
       - name: Capture bounded real StaticMesh reference
-        run: dotnet run --project tools/NovaSparx.MeshFixture/NovaSparx.MeshFixture.csproj --configuration Release -- mesh-reference.json
+        env:
+          PROBE_SOURCE: ${{ matrix.source }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ "$PROBE_SOURCE" == "master" ]]; then
+            args+=("-p:CUE4ParseSourceProject=$GITHUB_WORKSPACE/tools/upstream-cue4parse/CUE4Parse/CUE4Parse.csproj" "-p:CUE4PARSE_SKIP_NATIVE=true")
+          fi
+          dotnet run --project tools/NovaSparx.MeshFixture/NovaSparx.MeshFixture.csproj --configuration Release "${args[@]}" -- mesh-reference.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: real-mesh-reference
+          name: real-mesh-reference-${{ matrix.source }}
           path: mesh-reference.json
           if-no-files-found: ignore
