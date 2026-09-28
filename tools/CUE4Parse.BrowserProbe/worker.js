@@ -327,7 +327,11 @@ try {
           mesh.positions.some(v => !Number.isFinite(v)) ||
           mesh.indices.some(v => !Number.isInteger(v) || v < 0 || v >= mesh.positions.length / 3) ||
           !Array.isArray(mesh.uv0) || mesh.uv0.length !== mesh.positions.length / 3 * 2 ||
-          mesh.uv0.some(v => !Number.isFinite(v))) throw new Error("Invalid Mesh geometry");
+          mesh.uv0.some(v => !Number.isFinite(v)) ||
+          !Number.isInteger(mesh.materialSlotCount) || mesh.materialSlotCount < 0 || mesh.materialSlotCount > 256 ||
+          !Array.isArray(mesh.materialPaths) || mesh.materialPaths.length !== mesh.materialSlotCount ||
+          mesh.materialPaths.some(value => typeof value !== "string" || value.length > 1024))
+        throw new Error("Invalid Mesh geometry or material metadata");
       const positions = new Float32Array(mesh.positions).buffer;
       const indices = new Uint32Array(mesh.indices).buffer;
       const uv0 = new Float32Array(mesh.uv0).buffer;
