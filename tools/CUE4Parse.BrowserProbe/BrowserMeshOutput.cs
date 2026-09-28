@@ -25,6 +25,11 @@ internal static partial class BrowserMeshOutput
         var sections = lod.Sections.Select(s => new { materialIndex = s.MaterialIndex, firstIndex = s.FirstIndex, numTriangles = s.NumTriangles }).ToArray();
         if (sections.Any(s => s.materialIndex < 0 || (long)s.firstIndex + (long)s.numTriangles * 3 > indices.Length))
             throw new InvalidDataException("Invalid Mesh sections");
+        var materialPaths = mesh.Materials
+            .Select(material => material?.ResolvedObject?.GetPathName() ?? string.Empty)
+            .ToArray();
+        if (materialPaths.Length != mesh.Materials.Length || materialPaths.Any(value => value.Length > 1024))
+            throw new InvalidDataException("Invalid Mesh material paths");
         token.ThrowIfCancellationRequested();
         // Explicit streaming JSON avoids reflection, which is disabled in trimmed WASM.
         using var output = new MemoryStream();
@@ -34,6 +39,9 @@ internal static partial class BrowserMeshOutput
             writer.WriteString("path", path);
             writer.WriteNumber("lodIndex", lodIndex);
             writer.WriteNumber("materialSlotCount", mesh.Materials.Length);
+            writer.WriteStartArray("materialPaths");
+            foreach (var value in materialPaths) writer.WriteStringValue(value);
+            writer.WriteEndArray();
             writer.WriteStartArray("positions");
             foreach (var value in positions) writer.WriteNumberValue(value);
             writer.WriteEndArray();
