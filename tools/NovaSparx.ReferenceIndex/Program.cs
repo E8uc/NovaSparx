@@ -288,7 +288,7 @@ foreach (
     var packageId =
         entry.ChunkId
             .AsPackageId()
-            .Id
+            .id
             .ToString(
                 "x16");
 
