@@ -53,6 +53,14 @@ jobs:
             args+=("-p:CUE4ParseSourceProject=$GITHUB_WORKSPACE/tools/upstream-cue4parse/CUE4Parse/CUE4Parse.csproj" "-p:CUE4PARSE_SKIP_NATIVE=true")
           fi
           dotnet publish tools/CUE4Parse.BrowserProbe/CUE4Parse.BrowserProbe.csproj -c Release "${args[@]}"
+      - name: Check out proven FNAA renderer
+        uses: actions/checkout@v4
+        with:
+          repository: E8uc/Fortnite-agent
+          ref: bd65554572e503825eabd0225fc30afdde2c5e48
+          path: tools/fnaa-renderer
+          sparse-checkout: Fortnite-Ai-Agent-GitHub-Cloudflare/novasparx-renderer.js
+          sparse-checkout-cone-mode: false
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
@@ -74,4 +82,5 @@ jobs:
           path: |
             mesh-reference.json
             browser-runtime-proof.json
+            real-mesh-geometry.png
           if-no-files-found: ignore

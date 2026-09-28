@@ -285,6 +285,10 @@ const server = http.createServer(async (req, res) => {
     } catch { res.writeHead(404).end(); }
     return;
   }
+  if (pathname === '/mesh-renderer.js' && process.env.MESH_ONLY === '1') {
+    res.setHeader('Content-Type','text/javascript');
+    res.end(fs.readFileSync('tools/fnaa-renderer/Fortnite-Ai-Agent-GitHub-Cloudflare/novasparx-renderer.js'));return;
+  }
   if (pathname === '/') {
     res.setHeader('Content-Type', 'text/html');
     if (process.env.MESH_ONLY === '1') { res.end('<!doctype html><title>Mesh Worker proof</title>'); return; }
