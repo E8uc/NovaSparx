@@ -16,7 +16,10 @@ using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(45) };
 var sources = new PublicFortniteSources(client, NullLogger<PublicFortniteSources>.Instance);
 var (manifest, build) = await sources.GetLiveManifestAsync(timeout.Token);
 var keys = await sources.GetAesKeysAsync(timeout.Token);
-var versions = new VersionContainer(EGame.GAME_UE6_0);
+// Probe hypothesis: the cooked desktop payload retains minMobileLODIdx.
+// Baseline read zero LODs, then interpreted LOD section bytes as Nanite flags.
+var versions = new VersionContainer(EGame.GAME_UE6_0,
+    optionOverrides: new Dictionary<string, bool> { ["StaticMesh.KeepMobileMinLODSettingOnDesktop"] = true });
 using var provider = new StreamedFileProvider("Fortnite", versions, StringComparer.OrdinalIgnoreCase);
 var files = manifest.Files.ToDictionary(f => f.FileName.Replace('\\', '/'), StringComparer.OrdinalIgnoreCase);
 var tocs = new Dictionary<string, byte[]>();
