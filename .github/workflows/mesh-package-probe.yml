@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        source: [master]
+        source: [release, master]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -28,6 +28,7 @@ jobs:
         with:
           dotnet-version: "10.0.x"
       - name: Trace Nanite archive boundaries in isolated upstream checkout
+        if: matrix.source == 'master'
         run: python tools/NovaSparx.MeshFixture/trace_nanite.py tools/upstream-cue4parse
       - name: Capture bounded real StaticMesh reference
         env:

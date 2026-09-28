@@ -16,8 +16,8 @@ using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(45) };
 var sources = new PublicFortniteSources(client, NullLogger<PublicFortniteSources>.Instance);
 var (manifest, build) = await sources.GetLiveManifestAsync(timeout.Token);
 var keys = await sources.GetAesKeysAsync(timeout.Token);
-// Probe hypothesis: the cooked desktop payload retains minMobileLODIdx.
-// Baseline read zero LODs, then interpreted LOD section bytes as Nanite flags.
+// Verified on Release-42.20-CL-58011042: cooked desktop retains minMobileLODIdx.
+// Without this field the LOD count is read as zero and Nanite starts 4100 bytes early.
 var versions = new VersionContainer(EGame.GAME_UE6_0,
     optionOverrides: new Dictionary<string, bool> { ["StaticMesh.KeepMobileMinLODSettingOnDesktop"] = true });
 using var provider = new StreamedFileProvider("Fortnite", versions, StringComparer.OrdinalIgnoreCase);
@@ -63,6 +63,11 @@ if (vertices.Length > 250_000 || indices.Length > 1_500_000 || indices.Length < 
 if (indices.Any(i => i >= vertices.Length)) throw new InvalidDataException("Invalid vertex index");
 var positions = vertices.SelectMany(v => new[] { (float)v.X, (float)v.Y, (float)v.Z }).ToArray();
 var uv0 = lod.VertexBuffer!.UV.SelectMany(v => v.UV.Length > 0 ? new[] { v.UV[0].U, v.UV[0].V } : new[] { 0f, 0f }).ToArray();
+if (positions.Any(v => !float.IsFinite(v)) || uv0.Any(v => !float.IsFinite(v)))
+    throw new InvalidDataException("Mesh contains non-finite geometry or UVs");
+if (uv0.Length != vertices.Length * 2 || indices.Length % 3 != 0 ||
+    lod.Sections.Any(s => (long)s.FirstIndex + (long)s.NumTriangles * 3 > indices.Length))
+    throw new InvalidDataException("Mesh UV or section bounds are invalid");
 var sections = lod.Sections.Select(s => new { s.MaterialIndex, s.FirstIndex, s.NumTriangles }).ToArray();
 string HashFloat(float[] values) { var bytes = new byte[values.Length * 4]; Buffer.BlockCopy(values, 0, bytes, 0, bytes.Length); return Hash(bytes); }
 var indexBytes = new byte[indices.Length * 4]; Buffer.BlockCopy(indices, 0, indexBytes, 0, indexBytes.Length);
