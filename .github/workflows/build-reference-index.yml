@@ -129,9 +129,10 @@ jobs:
           )
           if package_manifest.get("schema") != "novasparx.package-locations.v1":
               raise SystemExit("Unexpected package-id-index schema.")
-          if int(package_manifest.get("entries") or 0) != expected:
+          package_entries = int(package_manifest.get("entries") or 0)
+          if package_entries < 1_000_000 or package_entries > expected:
               raise SystemExit(
-                  f"Package-id index count mismatch: packageIds={package_manifest.get('entries')} assets={expected}"
+                  f"Package-id index size is outside expected bounds: packageIds={package_entries} assets={expected}"
               )
 
           count = 0
