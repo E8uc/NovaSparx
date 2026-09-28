@@ -25,6 +25,9 @@ internal static class BrowserTextureRuntime
     private const int MaxMappingsBytes = 32 * 1024 * 1024;
     private const int MaxMappingsExpandedBytes = 48 * 1024 * 1024;
     private const int MaxTocBytes = 32 * 1024 * 1024;
+    // Branch-only proof budget. Production Mesh View Image should resolve
+    // through compact package descriptors instead of relying on huge TOCs.
+    private const int MaxReferenceProofTocBytes = 64 * 1024 * 1024;
     private const int MaxBlockBytes = 4 * 1024 * 1024;
     private const long MaxSparseBytes = 64L * 1024 * 1024;
     private const int DefaultPreviewSize = 1024;
@@ -240,11 +243,28 @@ internal static class BrowserTextureRuntime
                 "global.utoc",
                 cancellationToken);
 
+        var targetTocBudget =
+            resolveReferences
+                ? MaxReferenceProofTocBytes
+                : MaxTocBytes;
+
+        if (
+            targetTocFile.FileSize <= 0 ||
+            targetTocFile.FileSize >
+                targetTocBudget)
+        {
+            throw new InvalidDataException(
+                $"{targetTocFile.FileName} size {targetTocFile.FileSize} is outside the browser target-TOC budget {targetTocBudget}.");
+        }
+
+        Console.WriteLine(
+            $"RUNTIME_TOC_BUDGET|target={targetTocFile.FileName}|targetBytes={targetTocFile.FileSize}|targetMax={targetTocBudget}|referenceProof={resolveReferences}");
+
         var targetToc =
             await ReadFileAsync(
                 targetTocFile
                     .GetStream(),
-                MaxTocBytes,
+                targetTocBudget,
                 targetTocFile.FileName,
                 cancellationToken);
 
