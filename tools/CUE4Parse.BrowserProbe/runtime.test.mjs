@@ -276,7 +276,7 @@ const server = http.createServer(async (req, res) => {
       res.end(Buffer.from(bytes));
       return;
     }
-  if (/^\/location-index\/(manifest\.json|[a-f0-9]{2}\.json\.gz)$/.test(pathname)) {
+  if (/^\/(?:location-index|package-id-index)\/(manifest\.json|[a-f0-9]{2}\.json\.gz)$/.test(pathname)) {
     try {
       const bytes = fs.readFileSync(path.resolve('web', '.' + pathname));
       res.setHeader('Content-Type', pathname.endsWith('.gz') ? 'application/gzip' : 'application/json');
