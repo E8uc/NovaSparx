@@ -40,6 +40,15 @@ export async function proveMesh(page, manifestUrl, chunkBase) {
   assert.ok(actual.materialMetadata.some(material =>
     material.textureParameters.length + material.vectorParameters.length + material.scalarParameters.length > 0
   ),'Mesh material exposed no local parameters');
+
+  const texturePaths = actual.materialMetadata
+    .flatMap(material => material.textureParameters || [])
+    .map(parameter => parameter.path || '')
+    .filter(Boolean);
+
+  assert.ok(texturePaths.length > 0,'Mesh material exposed no resolved Texture path');
+  assert.ok(texturePaths.every(value => value.length <= 1024),'Mesh Texture path exceeded browser budget');
+  actual.texturePaths = texturePaths;
   const rendered=await page.evaluate(async()=>{
     const m=globalThis.meshProofGeometry;
     const result=await window.NovaSparxRenderer.render({
