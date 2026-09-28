@@ -1292,21 +1292,33 @@ for (
 string? CanonicalPathForPackage(
     string packageName)
 {
-    var packageId =
-        FPackageId
-            .FromName(
-                packageName)
-            .id
-            .ToString(
-                "x16");
+    if (
+        string.IsNullOrWhiteSpace(
+            packageName) ||
+        !provider.TryGetGameFile(
+            packageName,
+            out var gameFile) ||
+        gameFile is not
+            FIoStoreEntry ioEntry ||
+        !ioEntry.IsPackageData ||
+        ioEntry.IsOptionalPackage)
+    {
+        return null;
+    }
+
+    var canonicalPath =
+        ioEntry.Path
+            .Replace('\\', '/')
+            .TrimStart('/');
 
     return
-        packageIdLocations
-            .TryGetValue(
-                packageId,
-                out var location) &&
-        location.Length >= 1
-            ? location[0]
+        canonicalPath.EndsWith(
+                ".uasset",
+                StringComparison.OrdinalIgnoreCase) ||
+        canonicalPath.EndsWith(
+                ".umap",
+                StringComparison.OrdinalIgnoreCase)
+            ? canonicalPath
             : null;
 }
 
