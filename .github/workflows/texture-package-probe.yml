@@ -80,6 +80,7 @@ jobs:
           REQUIRE_LIVE_TEXTURE: "1"
           REQUIRE_RELAY_TEXTURE: "1"
           REQUIRE_GENERIC_TEXTURE: "1"
+          REQUIRE_ASSET_REFERENCES: "1"
           REQUIRE_PUBLIC_SOURCE_CORS: "1"
         shell: bash
         run: |
