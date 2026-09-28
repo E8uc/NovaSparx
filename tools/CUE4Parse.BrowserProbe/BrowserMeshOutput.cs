@@ -1,9 +1,21 @@
 using System.Runtime.InteropServices.JavaScript;
 using System.Text.Json;
 using CUE4Parse.UE4.Assets.Exports.StaticMesh;
+using CUE4Parse.UE4.Assets.Exports.Material;
 
 internal static partial class BrowserMeshOutput
 {
+    private sealed record TextureParameterMetadata(
+        string Name,
+        int Index,
+        bool IsImport);
+
+    private sealed record MaterialMetadata(
+        string ExportType,
+        TextureParameterMetadata[] TextureParameters,
+        string[] VectorParameters,
+        string[] ScalarParameters);
+
     [JSImport("render", "mesh-view")]
     private static partial void Render(string geometry);
 
@@ -30,6 +42,60 @@ internal static partial class BrowserMeshOutput
             .ToArray();
         if (materialPaths.Length != mesh.Materials.Length || materialPaths.Any(value => value.Length > 1024))
             throw new InvalidDataException("Invalid Mesh material paths");
+
+        var materialMetadata = mesh.Materials
+            .Select((material, slotIndex) =>
+            {
+                token.ThrowIfCancellationRequested();
+
+                if (material?.TryLoad<UMaterialInterface>(out var loadedMaterial) != true)
+                    throw new InvalidDataException($"Mesh material slot {slotIndex} could not be loaded.");
+
+                if (loadedMaterial is not UMaterialInstanceConstant instance)
+                    throw new InvalidDataException(
+                        $"Mesh material slot {slotIndex} resolved to {loadedMaterial.ExportType}; expected MaterialInstanceConstant.");
+
+                var textureParameters = instance.TextureParameterValues
+                    .Where(parameter => parameter.ParameterValue is not null)
+                    .Select(parameter => new TextureParameterMetadata(
+                        parameter.Name,
+                        parameter.ParameterValue!.Index,
+                        parameter.ParameterValue.IsImport))
+                    .OrderBy(parameter => parameter.Name, StringComparer.OrdinalIgnoreCase)
+                    .ThenBy(parameter => parameter.Index)
+                    .ToArray();
+
+                var vectorParameters = instance.VectorParameterValues
+                    .Select(parameter => parameter.Name)
+                    .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
+                    .ToArray();
+
+                var scalarParameters = instance.ScalarParameterValues
+                    .Select(parameter => parameter.Name)
+                    .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
+                    .ToArray();
+
+                if (textureParameters.Length > 128 ||
+                    vectorParameters.Length > 128 ||
+                    scalarParameters.Length > 256 ||
+                    textureParameters.Any(parameter => parameter.Name.Length > 256) ||
+                    vectorParameters.Any(name => name.Length > 256) ||
+                    scalarParameters.Any(name => name.Length > 256))
+                {
+                    throw new InvalidDataException("Mesh material parameter metadata exceeds browser budget.");
+                }
+
+                return new MaterialMetadata(
+                    loadedMaterial.ExportType,
+                    textureParameters,
+                    vectorParameters,
+                    scalarParameters);
+            })
+            .ToArray();
+
+        if (materialMetadata.Length != mesh.Materials.Length)
+            throw new InvalidDataException("Mesh material metadata count does not match material slots.");
+
         token.ThrowIfCancellationRequested();
         // Explicit streaming JSON avoids reflection, which is disabled in trimmed WASM.
         using var output = new MemoryStream();
@@ -42,6 +108,36 @@ internal static partial class BrowserMeshOutput
             writer.WriteStartArray("materialPaths");
             foreach (var value in materialPaths) writer.WriteStringValue(value);
             writer.WriteEndArray();
+
+            writer.WriteStartArray("materialMetadata");
+            foreach (var material in materialMetadata)
+            {
+                writer.WriteStartObject();
+                writer.WriteString("exportType", material.ExportType);
+
+                writer.WriteStartArray("textureParameters");
+                foreach (var parameter in material.TextureParameters)
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("name", parameter.Name);
+                    writer.WriteNumber("index", parameter.Index);
+                    writer.WriteBoolean("isImport", parameter.IsImport);
+                    writer.WriteEndObject();
+                }
+                writer.WriteEndArray();
+
+                writer.WriteStartArray("vectorParameters");
+                foreach (var name in material.VectorParameters) writer.WriteStringValue(name);
+                writer.WriteEndArray();
+
+                writer.WriteStartArray("scalarParameters");
+                foreach (var name in material.ScalarParameters) writer.WriteStringValue(name);
+                writer.WriteEndArray();
+
+                writer.WriteEndObject();
+            }
+            writer.WriteEndArray();
+
             writer.WriteStartArray("positions");
             foreach (var value in positions) writer.WriteNumberValue(value);
             writer.WriteEndArray();
