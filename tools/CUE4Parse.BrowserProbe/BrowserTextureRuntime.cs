@@ -421,7 +421,7 @@ internal static class BrowserTextureRuntime
                     .TocResource
                     .Header
                     .ContainerId
-                    .Id,
+                    .id,
                 0,
                 EIoChunkType5
                     .ContainerHeader));
@@ -685,24 +685,11 @@ internal static class BrowserTextureRuntime
         var references =
             new List<BrowserAssetReference>();
 
-        void Add(
+        void AddResolved(
             string kind,
-            FPackageIndex? reference,
+            string? packageId,
             string label)
         {
-            if (
-                reference is null ||
-                reference.IsNull)
-            {
-                return;
-            }
-
-            var packageId =
-                ResolvePackageId(
-                    reference,
-                    package,
-                    ownerEntry);
-
             if (
                 string.IsNullOrWhiteSpace(
                     packageId))
@@ -728,6 +715,54 @@ internal static class BrowserTextureRuntime
                     kind,
                     packageId,
                     label));
+        }
+
+        void Add(
+            string kind,
+            FPackageIndex? reference,
+            string label)
+        {
+            if (
+                reference is null ||
+                reference.IsNull)
+            {
+                return;
+            }
+
+            AddResolved(
+                kind,
+                ResolvePackageId(
+                    reference,
+                    package,
+                    ownerEntry),
+                label);
+        }
+
+        void Add(
+            string kind,
+            CUE4Parse.UE4.Assets.Exports.UObject? reference,
+            string label)
+        {
+            var owner =
+                reference?.Owner;
+
+            if (
+                owner is null ||
+                string.IsNullOrWhiteSpace(
+                    owner.Name))
+            {
+                return;
+            }
+
+            AddResolved(
+                kind,
+                FPackageId
+                    .FromName(
+                        owner.Name)
+                    .id
+                    .ToString(
+                        "x16"),
+                label);
         }
 
         switch (rootObject)
@@ -834,7 +869,7 @@ internal static class BrowserTextureRuntime
             return ownerEntry
                 .ChunkId
                 .AsPackageId()
-                .Id
+                .id
                 .ToString(
                     "x16");
         }
@@ -920,7 +955,7 @@ internal static class BrowserTextureRuntime
         return importedPackages[
                 packageImport
                     .ImportedPackageIndex]
-            .Id
+            .id
             .ToString(
                 "x16");
     }
