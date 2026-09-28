@@ -1015,15 +1015,26 @@ if (
         $"Canonical asset list count {assetListStats.Entries} does not match location index count {locationStats.Entries}.");
 }
 
-var registryEntry =
+var registryEntries =
     provider.Files
         .Where(
             pair =>
-                pair.Key
-                    .Replace('\\', '/')
-                    .EndsWith(
-                        "AssetRegistry.bin",
-                        StringComparison.OrdinalIgnoreCase))
+            {
+                var path =
+                    pair.Key
+                        .Replace('\\', '/');
+
+                return
+                    path.Contains(
+                        "AssetRegistry",
+                        StringComparison.OrdinalIgnoreCase) &&
+                    path.EndsWith(
+                        ".bin",
+                        StringComparison.OrdinalIgnoreCase) &&
+                    !path.Contains(
+                        "Editor",
+                        StringComparison.OrdinalIgnoreCase);
+            })
         .OrderBy(
             pair =>
                 string.Equals(
@@ -1039,6 +1050,10 @@ var registryEntry =
         .Select(
             pair =>
                 pair.Value)
+        .ToArray();
+
+var registryEntry =
+    registryEntries
         .FirstOrDefault();
 
 if (registryEntry is null)
@@ -1116,7 +1131,7 @@ if (registryEntry is null)
 }
 
 Console.WriteLine(
-    $"Parsing {registryEntry.Path}...");
+    $"Parsing primary registry {registryEntry.Path}...");
 
 using var archive =
     registryEntry.CreateReader();
@@ -1126,27 +1141,84 @@ var registry =
         archive);
 
 var classByPackage =
-    registry
-        .PreallocatedAssetDataBuffers
-        .GroupBy(
-            asset =>
-                asset.PackageName.Text,
-            StringComparer.OrdinalIgnoreCase)
-        .ToDictionary(
-            group =>
-                group.Key,
-            group =>
-                group
-                    .Select(
-                        asset =>
-                            asset.AssetClass.Text)
-                    .Where(
-                        value =>
-                            !string.IsNullOrWhiteSpace(
-                                value))
-                    .ToHashSet(
-                        StringComparer.OrdinalIgnoreCase),
+    new Dictionary<
+        string,
+        HashSet<string>>(
             StringComparer.OrdinalIgnoreCase);
+
+var parsedRegistryCount =
+    0;
+
+var skippedRegistryCount =
+    0;
+
+foreach (
+    var assetRegistryEntry
+    in registryEntries)
+{
+    try
+    {
+        using var partialArchive =
+            assetRegistryEntry
+                .CreateReader();
+
+        var partialRegistry =
+            new FPartialAssetRegistryState(
+                partialArchive);
+
+        parsedRegistryCount++;
+
+        foreach (
+            var asset
+            in partialRegistry
+                .PreallocatedAssetDataBuffers)
+        {
+            var packageName =
+                asset.PackageName
+                    .Text;
+
+            var assetClass =
+                asset.AssetClass
+                    .Text;
+
+            if (
+                string.IsNullOrWhiteSpace(
+                    packageName) ||
+                string.IsNullOrWhiteSpace(
+                    assetClass))
+            {
+                continue;
+            }
+
+            if (
+                !classByPackage.TryGetValue(
+                    packageName,
+                    out var classes))
+            {
+                classes =
+                    new HashSet<string>(
+                        StringComparer.OrdinalIgnoreCase);
+
+                classByPackage[
+                    packageName] =
+                    classes;
+            }
+
+            classes.Add(
+                assetClass);
+        }
+    }
+    catch (Exception ex)
+    {
+        skippedRegistryCount++;
+
+        Console.WriteLine(
+            $"ASSET_REGISTRY_PARTIAL_SKIP|path={assetRegistryEntry.Path}|error={ex.GetType().Name}");
+    }
+}
+
+Console.WriteLine(
+    $"ASSET_REGISTRY_CLASSES|registries={registryEntries.Length}|parsed={parsedRegistryCount}|skipped={skippedRegistryCount}|packages={classByPackage.Count}");
 
 static string ClassLeaf(
     string value)
@@ -1289,6 +1361,29 @@ for (
     }
 }
 
+var packageNameById =
+    new Dictionary<
+        string,
+        string>(
+            StringComparer.Ordinal);
+
+foreach (
+    var packageName
+    in classByPackage.Keys)
+{
+    var packageId =
+        FPackageId
+            .FromName(
+                packageName)
+            .id
+            .ToString(
+                "x16");
+
+    packageNameById.TryAdd(
+        packageId,
+        packageName);
+}
+
 string? CanonicalPathForPackage(
     string packageName)
 {
@@ -1345,11 +1440,27 @@ string[] ResolveMaterialTextures(
     if (
         depth >= 8 ||
         !visiting.Add(
-            materialPackage) ||
-        !nodeIndexByPackage.TryGetValue(
-            materialPackage,
-            out var materialIndex))
+            materialPackage))
     {
+        return [];
+    }
+
+    var storeEntry =
+        provider.TryFindStoreEntry(
+            FPackageId.FromName(
+                materialPackage));
+
+    if (
+        storeEntry?.ImportedPackages is not
+            { Length: > 0 })
+    {
+        visiting.Remove(
+            materialPackage);
+
+        materialTextureCache[
+            materialPackage] =
+            [];
+
         return [];
     }
 
@@ -1358,29 +1469,19 @@ string[] ResolveMaterialTextures(
             StringComparer.OrdinalIgnoreCase);
 
     foreach (
-        var dependencyIndex
-        in nodes[
-                materialIndex]
-            .PackageDependencies)
+        var importedPackageId
+        in storeEntry.ImportedPackages)
     {
-        if (
-            dependencyIndex < 0 ||
-            dependencyIndex >=
-                nodes.Length)
-        {
-            continue;
-        }
-
-        var dependencyPackage =
-            nodes[
-                dependencyIndex]
-                .Identifier
-                ?.PackageName
-                .Text;
+        var importedId =
+            importedPackageId
+                .id
+                .ToString(
+                    "x16");
 
         if (
-            string.IsNullOrWhiteSpace(
-                dependencyPackage) ||
+            !packageNameById.TryGetValue(
+                importedId,
+                out var dependencyPackage) ||
             !classByPackage.TryGetValue(
                 dependencyPackage,
                 out var dependencyClasses))
@@ -1481,25 +1582,17 @@ var visualMeshDependencyClasses =
 var visualLocationMisses =
     new List<string>();
 
-for (
-    var index = 0;
-    index < nodes.Length;
-    index++)
+foreach (
+    var meshPair
+    in classByPackage)
 {
-    var node =
-        nodes[index];
-
     var meshPackage =
-        node.Identifier
-            ?.PackageName
-            .Text;
+        meshPair.Key;
+
+    var meshClasses =
+        meshPair.Value;
 
     if (
-        string.IsNullOrWhiteSpace(
-            meshPackage) ||
-        !classByPackage.TryGetValue(
-            meshPackage,
-            out var meshClasses) ||
         !IsMeshClass(
             meshClasses))
     {
@@ -1529,32 +1622,36 @@ for (
 
     visualMeshLocations++;
 
+    var meshStoreEntry =
+        provider.TryFindStoreEntry(
+            FPackageId.FromName(
+                meshPackage));
+
+    if (
+        meshStoreEntry?.ImportedPackages is not
+            { Length: > 0 })
+    {
+        continue;
+    }
+
     var textures =
         new SortedSet<string>(
             StringComparer.OrdinalIgnoreCase);
 
     foreach (
-        var dependencyIndex
-        in node.PackageDependencies)
+        var importedPackageId
+        in meshStoreEntry.ImportedPackages)
     {
-        if (
-            dependencyIndex < 0 ||
-            dependencyIndex >=
-                nodes.Length)
-        {
-            continue;
-        }
-
-        var dependencyPackage =
-            nodes[
-                dependencyIndex]
-                .Identifier
-                ?.PackageName
-                .Text;
+        var importedId =
+            importedPackageId
+                .id
+                .ToString(
+                    "x16");
 
         if (
-            string.IsNullOrWhiteSpace(
-                dependencyPackage) ||
+            !packageNameById.TryGetValue(
+                importedId,
+                out var dependencyPackage) ||
             !classByPackage.TryGetValue(
                 dependencyPackage,
                 out var dependencyClasses))
