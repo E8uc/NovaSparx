@@ -1260,6 +1260,109 @@ var nodes =
     registry
         .PreallocatedDependsNodeDataBuffers;
 
+var topClasses =
+    classByPackage
+        .SelectMany(
+            pair =>
+                pair.Value)
+        .GroupBy(
+            value =>
+                ClassLeaf(
+                    value),
+            StringComparer.OrdinalIgnoreCase)
+        .Select(
+            group =>
+                new
+                {
+                    Class =
+                        group.Key,
+                    Count =
+                        group.Count()
+                })
+        .OrderByDescending(
+            item =>
+                item.Count)
+        .ThenBy(
+            item =>
+                item.Class,
+            StringComparer.OrdinalIgnoreCase)
+        .Take(
+            24)
+        .ToArray();
+
+var nodesWithPackageDependencies =
+    nodes.Count(
+        node =>
+            node.PackageDependencies is
+                { Length: > 0 });
+
+var totalPackageDependencies =
+    nodes.Sum(
+        node =>
+            node.PackageDependencies
+                ?.Length ??
+            0);
+
+var meshClassPackages =
+    classByPackage.Count(
+        pair =>
+            IsMeshClass(
+                pair.Value));
+
+var materialClassPackages =
+    classByPackage.Count(
+        pair =>
+            IsMaterialClass(
+                pair.Value));
+
+var textureClassPackages =
+    classByPackage.Count(
+        pair =>
+            IsTexture2DClass(
+                pair.Value));
+
+Console.WriteLine(
+    "ASSET_REGISTRY_VISUAL_DIAGNOSTIC|" +
+    $"assets={registry.PreallocatedAssetDataBuffers.Length}|" +
+    $"classPackages={classByPackage.Count}|" +
+    $"meshClassPackages={meshClassPackages}|" +
+    $"materialClassPackages={materialClassPackages}|" +
+    $"textureClassPackages={textureClassPackages}|" +
+    $"nodes={nodes.Length}|" +
+    $"nodesWithPackageDependencies={nodesWithPackageDependencies}|" +
+    $"packageDependencies={totalPackageDependencies}|" +
+    $"topClasses={JsonSerializer.Serialize(topClasses)}");
+
+foreach (
+    var sample
+    in nodes
+        .Where(
+            node =>
+                !string.IsNullOrWhiteSpace(
+                    node.Identifier
+                        ?.PackageName
+                        .Text))
+        .Take(
+            12))
+{
+    var packageName =
+        sample.Identifier
+            ?.PackageName
+            .Text ??
+        string.Empty;
+
+    classByPackage.TryGetValue(
+        packageName,
+        out var sampleClasses);
+
+    Console.WriteLine(
+        "ASSET_REGISTRY_NODE_SAMPLE|" +
+        $"package={packageName}|" +
+        $"classes={string.Join(",", sampleClasses ?? [])}|" +
+        $"packageDeps={sample.PackageDependencies?.Length ?? 0}|" +
+        $"referencers={sample.Referencers?.Length ?? 0}");
+}
+
 var nodeIndexByPackage =
     new Dictionary<
         string,
