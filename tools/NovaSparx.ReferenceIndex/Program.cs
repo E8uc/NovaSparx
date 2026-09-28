@@ -284,27 +284,50 @@ foreach (
     packageLocations[path] =
         tocPath;
 
-    var packageId =
-        entry.ChunkId
-            .AsPackageId()
-            .id;
-
-    var packageIdKey =
-        packageId
-            .ToString(
-                "x16");
-
-    packageIdLocations[
-        packageIdKey] =
-        canonicalPath +
-        "\t" +
-        tocPath;
-
     canonicalAssetPaths.Add(
         canonicalPath);
 
     locationContainers.Add(
         tocPath);
+}
+
+foreach (
+    var pair in provider.FilesById)
+{
+    if (
+        pair.Value is not FIoStoreEntry entry ||
+        !entry.IsPackageData ||
+        entry.IsOptionalPackage)
+    {
+        continue;
+    }
+
+    var canonicalPath =
+        entry.Path
+            .Replace('\\', '/')
+            .TrimStart('/');
+
+    var tocPath =
+        entry.IoStoreReader.Path
+            .Replace('\\', '/')
+            .TrimStart('/');
+
+    if (
+        string.IsNullOrWhiteSpace(
+            canonicalPath) ||
+        string.IsNullOrWhiteSpace(
+            tocPath))
+    {
+        continue;
+    }
+
+    packageIdLocations[
+        pair.Key.id
+            .ToString(
+                "x16")] =
+        canonicalPath +
+        "\t" +
+        tocPath;
 }
 
 static byte LocationShard(
@@ -931,12 +954,20 @@ Console.WriteLine(
 
 if (
     assetListStats.Entries !=
-        locationStats.Entries ||
-    packageIdStats.Entries !=
         locationStats.Entries)
 {
     throw new InvalidDataException(
-        $"Generated index count mismatch: assets={assetListStats.Entries}, locations={locationStats.Entries}, packageIds={packageIdStats.Entries}.");
+        $"Generated asset/location index count mismatch: assets={assetListStats.Entries}, locations={locationStats.Entries}.");
+}
+
+if (
+    packageIdStats.Entries <
+        1_000_000 ||
+    packageIdStats.Entries >
+        locationStats.Entries)
+{
+    throw new InvalidDataException(
+        $"Generated package ID index size is outside the expected bounded range: packageIds={packageIdStats.Entries}, locations={locationStats.Entries}.");
 }
 
 var registryEntry =
