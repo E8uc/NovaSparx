@@ -339,6 +339,9 @@ try {
             material.textureParameters.some(parameter =>
               !parameter || typeof parameter !== "object" ||
               typeof parameter.name !== "string" || parameter.name.length > 256 ||
+              typeof parameter.path !== "string" || parameter.path.length > 1024 ||
+              typeof parameter.packageId !== "string" || parameter.packageId.length > 16 ||
+              (parameter.packageId && !/^[0-9a-f]{16}$/i.test(parameter.packageId)) ||
               !Number.isInteger(parameter.index) ||
               typeof parameter.isImport !== "boolean") ||
             !Array.isArray(material.vectorParameters) || material.vectorParameters.length > 128 ||
