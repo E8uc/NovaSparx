@@ -69,12 +69,17 @@ if (uv0.Length != vertices.Length * 2 || indices.Length % 3 != 0 ||
     lod.Sections.Any(s => (long)s.FirstIndex + (long)s.NumTriangles * 3 > indices.Length))
     throw new InvalidDataException("Mesh UV or section bounds are invalid");
 var sections = lod.Sections.Select(s => new { s.MaterialIndex, s.FirstIndex, s.NumTriangles }).ToArray();
+var materialPaths = mesh.Materials
+    .Select(material => material?.ResolvedObject?.GetPathName() ?? string.Empty)
+    .ToArray();
+if (materialPaths.Length != mesh.Materials.Length || materialPaths.Any(value => value.Length > 1024))
+    throw new InvalidDataException("StaticMesh material paths are invalid");
 string HashFloat(float[] values) { var bytes = new byte[values.Length * 4]; Buffer.BlockCopy(values, 0, bytes, 0, bytes.Length); return Hash(bytes); }
 var indexBytes = new byte[indices.Length * 4]; Buffer.BlockCopy(indices, 0, indexBytes, 0, indexBytes.Length);
 var output = new { build, path = entry.Path, containerToc = entry.IoStoreReader.Path,
     rootType = rootObject.ExportType, lodIndex, vertexCount = vertices.Length, indexCount = indices.Length,
     positionsSha256 = HashFloat(positions), indicesSha256 = Hash(indexBytes), uv0Sha256 = HashFloat(uv0), sections,
-    materialSlots = mesh.Materials.Length, logicalCasBytesRead = budget.Bytes,
+    materialSlots = mesh.Materials.Length, materialPaths, logicalCasBytesRead = budget.Bytes,
     browserMeshParsingProven = false };
 await File.WriteAllTextAsync(args[0], JsonSerializer.Serialize(output), timeout.Token);
 Console.WriteLine("REAL_MESH_REFERENCE " + JsonSerializer.Serialize(output));
