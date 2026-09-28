@@ -6,6 +6,7 @@ using CUE4Parse.UE4.Assets.Exports.StaticMesh;
 using CUE4Parse.UE4.Assets.Exports.Material;
 using CUE4Parse.UE4.IO;
 using CUE4Parse.UE4.IO.Objects;
+using CUE4Parse.UE4.Objects.UObject;
 using CUE4Parse.UE4.Readers;
 using CUE4Parse.UE4.Versions;
 using CUE4Parse_Conversion.Textures;
@@ -50,6 +51,49 @@ var scripts = global.Read(new FIoChunkId(0, 0, EIoChunkType5.ScriptObjects));
 var requested = "fortnitegame/plugins/gamefeatures/juno/figurecosmetics/content/props/emote/callwaiting/mesh/sm_callwaiting.uasset";
 var entry = provider.Files.Values.OfType<FIoStoreEntry>().Single(f =>
     f.IsPackageData && f.Path.Equals(requested, StringComparison.OrdinalIgnoreCase));
+var targetReader = (IoStoreReader)entry.IoStoreReader;
+var containerHeader = targetReader.ContainerHeader
+    ?? throw new InvalidDataException("Target IoStore container header is unavailable.");
+
+string? ResolveReferencePath(FPackageIndex reference)
+{
+    var direct = reference.ResolvedObject?.GetPathName() ?? string.Empty;
+    if (!string.IsNullOrWhiteSpace(direct))
+        return direct;
+
+    if (!reference.IsImport || reference.Owner is not CUE4Parse.UE4.Assets.IoPackage ownerPackage)
+        return null;
+
+    var importMapIndex = -reference.Index - 1;
+    if (importMapIndex < 0 || importMapIndex >= ownerPackage.ImportMap.Length)
+        return null;
+
+    var objectIndex = ownerPackage.ImportMap[importMapIndex];
+    if (!objectIndex.IsPackageImport)
+        return null;
+
+    var ownerPackageId = FPackageId.FromName(ownerPackage.Name);
+    var ownerStoreIndex = Array.IndexOf(containerHeader.PackageIds, ownerPackageId);
+    if (ownerStoreIndex < 0 || ownerStoreIndex >= containerHeader.StoreEntries.Length)
+        return null;
+
+    var packageImport = objectIndex.AsPackageImportRef;
+    var ownerImports = containerHeader.StoreEntries[ownerStoreIndex].ImportedPackages;
+    if (packageImport.ImportedPackageIndex >= ownerImports.Length)
+        return null;
+
+    var importedPackageId = ownerImports[packageImport.ImportedPackageIndex];
+    if (!targetReader.PackageIdIndex.TryGetValue(importedPackageId, out var importedFile) ||
+        importedFile is not FIoStoreEntry importedEntry)
+        return null;
+
+    if (!ReferenceEquals(importedEntry.IoStoreReader, targetReader))
+        return null;
+
+    var resolved = importedEntry.Path.Replace('\\', '/');
+    return string.IsNullOrWhiteSpace(resolved) ? null : resolved;
+}
+
 CUE4Parse.Globals.FatalObjectSerializationErrors = true;
 var rootObject = provider.LoadPackage(entry).GetExport(Path.GetFileNameWithoutExtension(entry.Path));
 if (rootObject is not UStaticMesh mesh) throw new InvalidDataException($"Expected StaticMesh, received {rootObject.ExportType}");
@@ -94,7 +138,7 @@ var materialMetadata = mesh.Materials
                 .Select(parameter => new
                 {
                     name = parameter.Name,
-                    path = parameter.ParameterValue!.ResolvedObject?.GetPathName() ?? string.Empty,
+                    path = ResolveReferencePath(parameter.ParameterValue!) ?? string.Empty,
                     index = parameter.ParameterValue.Index,
                     isImport = parameter.ParameterValue.IsImport
                 })
