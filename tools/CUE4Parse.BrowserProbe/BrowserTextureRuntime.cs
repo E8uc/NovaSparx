@@ -718,16 +718,19 @@ internal static class BrowserTextureRuntime
                     label));
         }
 
-        void Add(
+        void Add<TReference>(
             string kind,
-            object? reference,
+            TReference reference,
             string label)
         {
+            object? boxedReference =
+                reference;
+
             string? packageId =
                 null;
 
             if (
-                reference is
+                boxedReference is
                     FPackageIndex
                     packageIndex &&
                 !packageIndex.IsNull)
@@ -739,7 +742,7 @@ internal static class BrowserTextureRuntime
                         ownerEntry);
             }
             else if (
-                reference is
+                boxedReference is
                     CUE4Parse.UE4.Assets.Exports.UObject
                     loadedObject &&
                 loadedObject.Owner is
