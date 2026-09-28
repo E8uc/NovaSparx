@@ -9,15 +9,45 @@ on:
 permissions:
   contents: read
 jobs:
-  reference:
+  package-index:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Build current package ID location index
+        env:
+          NOVASPARX_CACHE_DIR: /tmp/novasparx-mesh-package-index
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet run \
+            --project tools/NovaSparx.ReferenceIndex/NovaSparx.ReferenceIndex.csproj \
+            --configuration Release \
+            -- web/reference-index
+          test -s web/package-id-index/manifest.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mesh-package-id-index
+          path: web/package-id-index
+          if-no-files-found: error
+
+  reference:
+    needs: package-index
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
         source: [release, master]
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: mesh-package-id-index
+          path: web/package-id-index
       - uses: actions/checkout@v4
         if: matrix.source == 'master'
         with:
