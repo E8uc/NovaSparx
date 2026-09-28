@@ -18,6 +18,9 @@ internal static partial class TexturePackageProbe
     [JSImport("render", "texture-view")]
     internal static partial void Render(int width, int height, string rgba, string path);
 
+    [JSImport("references", "texture-view")]
+    internal static partial void ReportReferences(string json, string path);
+
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(UTexture2D))]
     public static void RunIfPresent()
     {

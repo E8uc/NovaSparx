@@ -210,10 +210,20 @@ var locationOutputDirectory =
         generatedRoot,
         "location-index");
 
+var packageIdOutputDirectory =
+    Path.Combine(
+        generatedRoot,
+        "package-id-index");
+
 var assetListOutputDirectory =
     Path.Combine(
         generatedRoot,
         "asset-list");
+
+var visualOutputDirectory =
+    Path.Combine(
+        generatedRoot,
+        "visual-index");
 
 var canonicalAssetPaths =
     new SortedSet<string>(
@@ -225,9 +235,46 @@ var packageLocations =
         string>(
             StringComparer.Ordinal);
 
+var packageIdLocations =
+    new SortedDictionary<
+        string,
+        string[]>(
+            StringComparer.Ordinal);
+
 var locationContainers =
     new HashSet<string>(
         StringComparer.OrdinalIgnoreCase);
+
+static string PreferredContainer(
+    string current,
+    string candidate)
+{
+    var currentOnDemand =
+        current.Contains(
+            "_OnDemand",
+            StringComparison.OrdinalIgnoreCase);
+
+    var candidateOnDemand =
+        candidate.Contains(
+            "_OnDemand",
+            StringComparison.OrdinalIgnoreCase);
+
+    if (
+        currentOnDemand !=
+        candidateOnDemand)
+    {
+        return currentOnDemand
+            ? candidate
+            : current;
+    }
+
+    return string.Compare(
+            current,
+            candidate,
+            StringComparison.OrdinalIgnoreCase) <= 0
+        ? current
+        : candidate;
+}
 
 foreach (
     var entry in provider.Files
@@ -236,6 +283,7 @@ foreach (
 {
     if (
         !entry.IsPackageData ||
+        entry.IsOptionalPackage ||
         !(
             entry.Path.EndsWith(
                 ".uasset",
@@ -259,9 +307,10 @@ foreach (
             .ToLowerInvariant();
 
     var tocPath =
-        entry.IoStoreReader.Path
-            .Replace('\\', '/')
-            .TrimStart('/');
+        Path.GetFileName(
+            entry.IoStoreReader.Path
+                .Replace('\\', '/')
+                .TrimStart('/'));
 
     if (
         string.IsNullOrWhiteSpace(path) ||
@@ -270,8 +319,59 @@ foreach (
         continue;
     }
 
-    packageLocations[path] =
-        tocPath;
+    if (
+        packageLocations.TryGetValue(
+            path,
+            out var existingTocPath))
+    {
+        packageLocations[path] =
+            PreferredContainer(
+                existingTocPath,
+                tocPath);
+    }
+    else
+    {
+        packageLocations[path] =
+            tocPath;
+    }
+
+    var packageId =
+        entry.ChunkId
+            .AsPackageId()
+            .id
+            .ToString(
+                "x16");
+
+    if (
+        packageIdLocations.TryGetValue(
+            packageId,
+            out var existingPackageLocation))
+    {
+        if (
+            !string.Equals(
+                existingPackageLocation[0],
+                canonicalPath,
+                StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidDataException(
+                $"PackageId {packageId} maps to multiple package paths: " +
+                $"{existingPackageLocation[0]} and {canonicalPath}.");
+        }
+
+        existingPackageLocation[1] =
+            PreferredContainer(
+                existingPackageLocation[1],
+                tocPath);
+    }
+    else
+    {
+        packageIdLocations[
+            packageId] =
+            [
+                canonicalPath,
+                tocPath
+            ];
+    }
 
     canonicalAssetPaths.Add(
         canonicalPath);
@@ -497,6 +597,206 @@ WriteLocationIndexAsync(
 
 static async Task<(
     int Entries,
+    int Shards,
+    long Bytes)>
+WritePackageIdIndexAsync(
+    string root,
+    IReadOnlyDictionary<
+        string,
+        string[]> source,
+    string version,
+    int containerCount,
+    CancellationToken cancellationToken)
+{
+    var temporary =
+        root +
+        ".tmp";
+
+    if (
+        Directory.Exists(
+            temporary))
+    {
+        Directory.Delete(
+            temporary,
+            recursive: true);
+    }
+
+    Directory.CreateDirectory(
+        temporary);
+
+    var buckets =
+        new Dictionary<
+            byte,
+            SortedDictionary<
+                string,
+                string[]>>();
+
+    foreach (
+        var pair in source)
+    {
+        var shard =
+            LocationShard(
+                pair.Key);
+
+        if (
+            !buckets.TryGetValue(
+                shard,
+                out var values))
+        {
+            values =
+                new SortedDictionary<
+                    string,
+                    string[]>(
+                        StringComparer.Ordinal);
+
+            buckets[
+                shard] =
+                values;
+        }
+
+        values[
+            pair.Key] =
+            pair.Value;
+    }
+
+    var options =
+        new JsonSerializerOptions
+        {
+            PropertyNamingPolicy =
+                JsonNamingPolicy.CamelCase,
+            WriteIndented =
+                false
+        };
+
+    long totalBytes = 0;
+
+    foreach (
+        var pair in buckets)
+    {
+        var path =
+            Path.Combine(
+                temporary,
+                $"{pair.Key:x2}.json.gz");
+
+        await using var file =
+            new FileStream(
+                path,
+                FileMode.Create,
+                FileAccess.Write,
+                FileShare.None);
+
+        await using var gzip =
+            new GZipStream(
+                file,
+                CompressionLevel.SmallestSize);
+
+        var payload =
+            new Dictionary<
+                string,
+                object?>
+            {
+                ["schema"] =
+                    "novasparx.package-id-locations.v1",
+
+                ["valueProperties"] =
+                    new[]
+                    {
+                        "path",
+                        "toc"
+                    },
+
+                ["items"] =
+                    pair.Value
+            };
+
+        await JsonSerializer
+            .SerializeAsync(
+                gzip,
+                payload,
+                options,
+                cancellationToken);
+
+        await gzip.FlushAsync(
+            cancellationToken);
+
+        totalBytes +=
+            file.Length;
+    }
+
+    var manifest =
+        new
+        {
+            schema =
+                "novasparx.package-id-locations.v1",
+
+            builtAt =
+                DateTimeOffset.UtcNow,
+
+            fortniteVersion =
+                version,
+
+            hash =
+                "fnv1a32-low-byte",
+
+            entries =
+                source.Count,
+
+            containers =
+                containerCount,
+
+            shards =
+                buckets.Count,
+
+            bytes =
+                totalBytes,
+
+            path =
+                "{shard}.json.gz",
+
+            valueProperties =
+                new[]
+                {
+                    "path",
+                    "toc"
+                }
+        };
+
+    await File.WriteAllTextAsync(
+        Path.Combine(
+            temporary,
+            "manifest.json"),
+        JsonSerializer.Serialize(
+            manifest,
+            new JsonSerializerOptions
+            {
+                PropertyNamingPolicy =
+                    JsonNamingPolicy.CamelCase,
+                WriteIndented =
+                    true
+            }),
+        cancellationToken);
+
+    if (
+        Directory.Exists(
+            root))
+    {
+        Directory.Delete(
+            root,
+            recursive: true);
+    }
+
+    Directory.Move(
+        temporary,
+        root);
+
+    return (
+        source.Count,
+        buckets.Count,
+        totalBytes);
+}
+
+static async Task<(
+    int Entries,
     long Bytes,
     string Sha256)>
 WriteAssetListAsync(
@@ -677,6 +977,25 @@ var locationStats =
 
 Console.WriteLine(
     $"ASSET_LOCATION_INDEX|packages={locationStats.Entries}|containers={locationContainers.Count}|shards={locationStats.Shards}|bytes={locationStats.Bytes}");
+
+var packageIdStats =
+    await WritePackageIdIndexAsync(
+        packageIdOutputDirectory,
+        packageIdLocations,
+        version,
+        locationContainers.Count,
+        timeout.Token);
+
+Console.WriteLine(
+    $"PACKAGE_ID_LOCATION_INDEX|packages={packageIdStats.Entries}|containers={locationContainers.Count}|shards={packageIdStats.Shards}|bytes={packageIdStats.Bytes}");
+
+if (
+    packageIdStats.Entries !=
+        locationStats.Entries)
+{
+    throw new InvalidDataException(
+        $"PackageId index count {packageIdStats.Entries} does not match location index count {locationStats.Entries}.");
+}
 
 var assetListStats =
     await WriteAssetListAsync(
@@ -917,9 +1236,446 @@ static bool IsBlueprintClass(
                        StringComparison.OrdinalIgnoreCase);
         });
 
+static bool IsMaterialClass(
+    IReadOnlyCollection<string>? classes) =>
+    classes is not null &&
+    classes.Any(
+        value =>
+            ClassLeaf(value)
+                .StartsWith(
+                    "Material",
+                    StringComparison.OrdinalIgnoreCase));
+
+static bool IsTexture2DClass(
+    IReadOnlyCollection<string>? classes) =>
+    classes is not null &&
+    classes.Any(
+        value =>
+            ClassLeaf(value)
+                .Equals(
+                    "Texture2D",
+                    StringComparison.OrdinalIgnoreCase));
+
 var nodes =
     registry
         .PreallocatedDependsNodeDataBuffers;
+
+var nodeIndexByPackage =
+    new Dictionary<
+        string,
+        int>(
+            StringComparer.OrdinalIgnoreCase);
+
+for (
+    var index = 0;
+    index < nodes.Length;
+    index++)
+{
+    var packageName =
+        nodes[index]
+            .Identifier
+            ?.PackageName
+            .Text;
+
+    if (
+        !string.IsNullOrWhiteSpace(
+            packageName) &&
+        !nodeIndexByPackage.ContainsKey(
+            packageName))
+    {
+        nodeIndexByPackage[
+            packageName] =
+            index;
+    }
+}
+
+string? CanonicalPathForPackage(
+    string packageName)
+{
+    if (
+        string.IsNullOrWhiteSpace(
+            packageName) ||
+        !provider.TryGetGameFile(
+            packageName,
+            out var gameFile) ||
+        gameFile is not
+            FIoStoreEntry ioEntry ||
+        !ioEntry.IsPackageData ||
+        ioEntry.IsOptionalPackage)
+    {
+        return null;
+    }
+
+    var canonicalPath =
+        ioEntry.Path
+            .Replace('\\', '/')
+            .TrimStart('/');
+
+    return
+        canonicalPath.EndsWith(
+                ".uasset",
+                StringComparison.OrdinalIgnoreCase) ||
+        canonicalPath.EndsWith(
+                ".umap",
+                StringComparison.OrdinalIgnoreCase)
+            ? canonicalPath
+            : null;
+}
+
+var materialTextureCache =
+    new Dictionary<
+        string,
+        string[]>(
+            StringComparer.OrdinalIgnoreCase);
+
+string[] ResolveMaterialTextures(
+    string materialPackage,
+    HashSet<string> visiting,
+    int depth = 0)
+{
+    if (
+        materialTextureCache
+            .TryGetValue(
+                materialPackage,
+                out var cached))
+    {
+        return cached;
+    }
+
+    if (
+        depth >= 8 ||
+        !visiting.Add(
+            materialPackage) ||
+        !nodeIndexByPackage.TryGetValue(
+            materialPackage,
+            out var materialIndex))
+    {
+        return [];
+    }
+
+    var textures =
+        new SortedSet<string>(
+            StringComparer.OrdinalIgnoreCase);
+
+    foreach (
+        var dependencyIndex
+        in nodes[
+                materialIndex]
+            .PackageDependencies)
+    {
+        if (
+            dependencyIndex < 0 ||
+            dependencyIndex >=
+                nodes.Length)
+        {
+            continue;
+        }
+
+        var dependencyPackage =
+            nodes[
+                dependencyIndex]
+                .Identifier
+                ?.PackageName
+                .Text;
+
+        if (
+            string.IsNullOrWhiteSpace(
+                dependencyPackage) ||
+            !classByPackage.TryGetValue(
+                dependencyPackage,
+                out var dependencyClasses))
+        {
+            continue;
+        }
+
+        if (
+            IsTexture2DClass(
+                dependencyClasses))
+        {
+            var texturePath =
+                CanonicalPathForPackage(
+                    dependencyPackage);
+
+            if (
+                !string.IsNullOrWhiteSpace(
+                    texturePath))
+            {
+                textures.Add(
+                    texturePath);
+            }
+
+            continue;
+        }
+
+        if (
+            IsMaterialClass(
+                dependencyClasses))
+        {
+            foreach (
+                var texturePath
+                in ResolveMaterialTextures(
+                    dependencyPackage,
+                    visiting,
+                    depth + 1))
+            {
+                textures.Add(
+                    texturePath);
+
+                if (
+                    textures.Count >=
+                    64)
+                {
+                    break;
+                }
+            }
+        }
+
+        if (
+            textures.Count >=
+            64)
+        {
+            break;
+        }
+    }
+
+    visiting.Remove(
+        materialPackage);
+
+    var result =
+        textures
+            .Take(
+                64)
+            .ToArray();
+
+    materialTextureCache[
+        materialPackage] =
+        result;
+
+    return result;
+}
+
+var meshToTextures =
+    new Dictionary<
+        string,
+        SortedSet<string>>(
+            StringComparer.OrdinalIgnoreCase);
+
+var visualMaterialLinks =
+    0;
+
+var visualMeshClassPackages =
+    0;
+
+var visualMeshLocations =
+    0;
+
+var visualMeshDependencies =
+    0;
+
+var visualMeshDependencyClasses =
+    new Dictionary<
+        string,
+        int>(
+            StringComparer.OrdinalIgnoreCase);
+
+var visualLocationMisses =
+    new List<string>();
+
+for (
+    var index = 0;
+    index < nodes.Length;
+    index++)
+{
+    var node =
+        nodes[index];
+
+    var meshPackage =
+        node.Identifier
+            ?.PackageName
+            .Text;
+
+    if (
+        string.IsNullOrWhiteSpace(
+            meshPackage) ||
+        !classByPackage.TryGetValue(
+            meshPackage,
+            out var meshClasses) ||
+        !IsMeshClass(
+            meshClasses))
+    {
+        continue;
+    }
+
+    visualMeshClassPackages++;
+
+    var meshPath =
+        CanonicalPathForPackage(
+            meshPackage);
+
+    if (
+        string.IsNullOrWhiteSpace(
+            meshPath))
+    {
+        if (
+            visualLocationMisses.Count <
+            12)
+        {
+            visualLocationMisses.Add(
+                meshPackage);
+        }
+
+        continue;
+    }
+
+    visualMeshLocations++;
+
+    var textures =
+        new SortedSet<string>(
+            StringComparer.OrdinalIgnoreCase);
+
+    foreach (
+        var dependencyIndex
+        in node.PackageDependencies)
+    {
+        if (
+            dependencyIndex < 0 ||
+            dependencyIndex >=
+                nodes.Length)
+        {
+            continue;
+        }
+
+        var dependencyPackage =
+            nodes[
+                dependencyIndex]
+                .Identifier
+                ?.PackageName
+                .Text;
+
+        if (
+            string.IsNullOrWhiteSpace(
+                dependencyPackage) ||
+            !classByPackage.TryGetValue(
+                dependencyPackage,
+                out var dependencyClasses))
+        {
+            continue;
+        }
+
+        visualMeshDependencies++;
+
+        foreach (
+            var dependencyClass
+            in dependencyClasses)
+        {
+            var leaf =
+                ClassLeaf(
+                    dependencyClass);
+
+            visualMeshDependencyClasses[
+                leaf] =
+                visualMeshDependencyClasses
+                    .TryGetValue(
+                        leaf,
+                        out var count)
+                    ? count + 1
+                    : 1;
+        }
+
+        if (
+            IsTexture2DClass(
+                dependencyClasses))
+        {
+            var texturePath =
+                CanonicalPathForPackage(
+                    dependencyPackage);
+
+            if (
+                !string.IsNullOrWhiteSpace(
+                    texturePath))
+            {
+                textures.Add(
+                    texturePath);
+            }
+
+            continue;
+        }
+
+        if (
+            !IsMaterialClass(
+                dependencyClasses))
+        {
+            continue;
+        }
+
+        visualMaterialLinks++;
+
+        foreach (
+            var texturePath
+            in ResolveMaterialTextures(
+                dependencyPackage,
+                new HashSet<string>(
+                    StringComparer.OrdinalIgnoreCase)))
+        {
+            textures.Add(
+                texturePath);
+
+            if (
+                textures.Count >=
+                64)
+            {
+                break;
+            }
+        }
+
+        if (
+            textures.Count >=
+            64)
+        {
+            break;
+        }
+    }
+
+    if (
+        textures.Count > 0)
+    {
+        meshToTextures[
+            meshPath] =
+            textures;
+    }
+}
+
+Console.WriteLine(
+    $"VISUAL_DEPENDENCY_GRAPH|meshes={meshToTextures.Count}|meshClasses={visualMeshClassPackages}|meshLocations={visualMeshLocations}|dependencies={visualMeshDependencies}|materials={materialTextureCache.Count}|materialLinks={visualMaterialLinks}");
+
+Console.WriteLine(
+    "VISUAL_DEPENDENCY_CLASSES|" +
+    string.Join(
+        ",",
+        visualMeshDependencyClasses
+            .OrderByDescending(
+                pair =>
+                    pair.Value)
+            .ThenBy(
+                pair =>
+                    pair.Key,
+                StringComparer.OrdinalIgnoreCase)
+            .Take(
+                30)
+            .Select(
+                pair =>
+                    $"{pair.Key}:{pair.Value}")));
+
+if (
+    visualLocationMisses.Count >
+    0)
+{
+    Console.WriteLine(
+        "VISUAL_LOCATION_MISSES|" +
+        string.Join(
+            "|",
+            visualLocationMisses));
+}
 
 var meshToBlueprints =
     new Dictionary<
@@ -1098,6 +1854,7 @@ WriteShardsAsync(
     IReadOnlyDictionary<
         string,
         SortedSet<string>> source,
+    string schema,
     string valueProperty,
     JsonSerializerOptions options,
     CancellationToken cancellationToken)
@@ -1169,7 +1926,7 @@ WriteShardsAsync(
                 object?>
             {
                 ["schema"] =
-                    "novasparx.asset-references.v1",
+                    schema,
 
                 ["valueProperty"] =
                     valueProperty,
@@ -1201,6 +1958,7 @@ var meshStats =
     await WriteShardsAsync(
         meshShardDirectory,
         meshToBlueprints,
+        "novasparx.asset-references.v1",
         "blueprints",
         jsonOptions,
         timeout.Token);
@@ -1209,6 +1967,7 @@ var blueprintStats =
     await WriteShardsAsync(
         blueprintShardDirectory,
         blueprintToMeshes,
+        "novasparx.asset-references.v1",
         "meshes",
         jsonOptions,
         timeout.Token);
@@ -1283,3 +2042,87 @@ Directory.Move(
 
 Console.WriteLine(
     $"Reference index written to {outputDirectory}.");
+
+var visualTemporary =
+    visualOutputDirectory +
+    ".tmp";
+
+if (
+    Directory.Exists(
+        visualTemporary))
+{
+    Directory.Delete(
+        visualTemporary,
+        recursive: true);
+}
+
+Directory.CreateDirectory(
+    visualTemporary);
+
+var visualStats =
+    await WriteShardsAsync(
+        visualTemporary,
+        meshToTextures,
+        "novasparx.visual-textures.v1",
+        "textures",
+        jsonOptions,
+        timeout.Token);
+
+var visualManifest =
+    new
+    {
+        schema =
+            "novasparx.visual-textures.v1",
+
+        builtAt =
+            DateTimeOffset.UtcNow,
+
+        fortniteVersion =
+            version,
+
+        hash =
+            "fnv1a32-low-byte",
+
+        entries =
+            visualStats.Entries,
+
+        bytes =
+            visualStats.Bytes,
+
+        path =
+            "{shard}.json.gz",
+
+        valueProperty =
+            "textures"
+    };
+
+await File.WriteAllTextAsync(
+    Path.Combine(
+        visualTemporary,
+        "manifest.json"),
+    JsonSerializer.Serialize(
+        visualManifest,
+        new JsonSerializerOptions
+        {
+            PropertyNamingPolicy =
+                JsonNamingPolicy.CamelCase,
+            WriteIndented =
+                true
+        }),
+    timeout.Token);
+
+if (
+    Directory.Exists(
+        visualOutputDirectory))
+{
+    Directory.Delete(
+        visualOutputDirectory,
+        recursive: true);
+}
+
+Directory.Move(
+    visualTemporary,
+    visualOutputDirectory);
+
+Console.WriteLine(
+    $"VISUAL_TEXTURE_INDEX|meshes={visualStats.Entries}|bytes={visualStats.Bytes}|path={visualOutputDirectory}");
