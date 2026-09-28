@@ -271,9 +271,10 @@ foreach (
             .ToLowerInvariant();
 
     var tocPath =
-        entry.IoStoreReader.Path
-            .Replace('\\', '/')
-            .TrimStart('/');
+        Path.GetFileName(
+            entry.IoStoreReader.Path
+                .Replace('\\', '/')
+                .TrimStart('/'));
 
     if (
         string.IsNullOrWhiteSpace(path) ||
