@@ -9,6 +9,7 @@ internal static partial class BrowserMeshOutput
     private sealed record TextureParameterMetadata(
         string Name,
         string Path,
+        string PackageId,
         int Index,
         bool IsImport);
 
@@ -21,7 +22,12 @@ internal static partial class BrowserMeshOutput
     [JSImport("render", "mesh-view")]
     private static partial void Render(string geometry);
 
-    public static void Emit(UStaticMesh mesh, string path, CancellationToken token, Func<FPackageIndex, string?>? resolveReferencePath = null)
+    public static void Emit(
+        UStaticMesh mesh,
+        string path,
+        CancellationToken token,
+        Func<FPackageIndex, string?>? resolveReferencePath = null,
+        Func<FPackageIndex, string?>? resolveReferencePackageId = null)
     {
         var lods = mesh.RenderData?.LODs ?? throw new InvalidDataException("Mesh has no render data");
         var lodIndex = Array.FindIndex(lods, lod => !lod.SkipLod && lod.PositionVertexBuffer!.Verts.Length > 0);
@@ -96,9 +102,14 @@ internal static partial class BrowserMeshOutput
                         if (string.IsNullOrWhiteSpace(resolvedPath) && resolveReferencePath is not null)
                             resolvedPath = resolveReferencePath(reference) ?? string.Empty;
 
+                        var packageId =
+                            resolveReferencePackageId?.Invoke(reference)
+                            ?? string.Empty;
+
                         return new TextureParameterMetadata(
                             parameter.Name,
                             resolvedPath,
+                            packageId,
                             reference.Index,
                             reference.IsImport);
                     })
@@ -121,7 +132,8 @@ internal static partial class BrowserMeshOutput
                     scalarParameters.Length > 256 ||
                     textureParameters.Any(parameter =>
                         parameter.Name.Length > 256 ||
-                        parameter.Path.Length > 1024) ||
+                        parameter.Path.Length > 1024 ||
+                        parameter.PackageId.Length > 16) ||
                     vectorParameters.Any(name => name.Length > 256) ||
                     scalarParameters.Any(name => name.Length > 256))
                 {
@@ -164,6 +176,7 @@ internal static partial class BrowserMeshOutput
                     writer.WriteStartObject();
                     writer.WriteString("name", parameter.Name);
                     writer.WriteString("path", parameter.Path);
+                    writer.WriteString("packageId", parameter.PackageId);
                     writer.WriteNumber("index", parameter.Index);
                     writer.WriteBoolean("isImport", parameter.IsImport);
                     writer.WriteEndObject();
