@@ -60,8 +60,23 @@ internal static partial class BrowserMeshOutput
                 }
                 catch (Exception error)
                 {
+                    static string Describe(Exception value)
+                    {
+                        var parts = new List<string>();
+                        Exception? current = value;
+                        var depth = 0;
+
+                        while (current is not null && depth++ < 8)
+                        {
+                            parts.Add($"{current.GetType().Name}: {current.Message}");
+                            current = current.InnerException;
+                        }
+
+                        return string.Join(" -> ", parts);
+                    }
+
                     throw new InvalidDataException(
-                        $"Mesh material slot {slotIndex} load failed: {error.GetType().Name}: {error.Message}",
+                        $"Mesh material slot {slotIndex} load failed: {Describe(error)}",
                         error);
                 }
 
