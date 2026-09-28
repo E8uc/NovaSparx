@@ -1376,26 +1376,6 @@ string[] ResolveMaterialTextures(
             continue;
         }
 
-        visualMeshDependencies++;
-
-        foreach (
-            var dependencyClass
-            in dependencyClasses)
-        {
-            var leaf =
-                ClassLeaf(
-                    dependencyClass);
-
-            visualMeshDependencyClasses[
-                leaf] =
-                visualMeshDependencyClasses
-                    .TryGetValue(
-                        leaf,
-                        out var count)
-                    ? count + 1
-                    : 1;
-        }
-
         if (
             IsTexture2DClass(
                 dependencyClasses))
@@ -1568,6 +1548,26 @@ for (
                 out var dependencyClasses))
         {
             continue;
+        }
+
+        visualMeshDependencies++;
+
+        foreach (
+            var dependencyClass
+            in dependencyClasses)
+        {
+            var leaf =
+                ClassLeaf(
+                    dependencyClass);
+
+            visualMeshDependencyClasses[
+                leaf] =
+                visualMeshDependencyClasses
+                    .TryGetValue(
+                        leaf,
+                        out var count)
+                    ? count + 1
+                    : 1;
         }
 
         if (
