@@ -330,7 +330,21 @@ try {
           mesh.uv0.some(v => !Number.isFinite(v)) ||
           !Number.isInteger(mesh.materialSlotCount) || mesh.materialSlotCount < 0 || mesh.materialSlotCount > 256 ||
           !Array.isArray(mesh.materialPaths) || mesh.materialPaths.length !== mesh.materialSlotCount ||
-          mesh.materialPaths.some(value => typeof value !== "string" || value.length > 1024))
+          mesh.materialPaths.some(value => typeof value !== "string" || value.length > 1024) ||
+          !Array.isArray(mesh.materialMetadata) || mesh.materialMetadata.length !== mesh.materialSlotCount ||
+          mesh.materialMetadata.some(material =>
+            !material || typeof material !== "object" ||
+            typeof material.exportType !== "string" || material.exportType.length > 128 ||
+            !Array.isArray(material.textureParameters) || material.textureParameters.length > 128 ||
+            material.textureParameters.some(parameter =>
+              !parameter || typeof parameter !== "object" ||
+              typeof parameter.name !== "string" || parameter.name.length > 256 ||
+              !Number.isInteger(parameter.index) ||
+              typeof parameter.isImport !== "boolean") ||
+            !Array.isArray(material.vectorParameters) || material.vectorParameters.length > 128 ||
+            material.vectorParameters.some(name => typeof name !== "string" || name.length > 256) ||
+            !Array.isArray(material.scalarParameters) || material.scalarParameters.length > 256 ||
+            material.scalarParameters.some(name => typeof name !== "string" || name.length > 256)))
         throw new Error("Invalid Mesh geometry or material metadata");
       const positions = new Float32Array(mesh.positions).buffer;
       const indices = new Uint32Array(mesh.indices).buffer;
