@@ -1,0 +1,27 @@
+name: Real Mesh package reference
+on:
+  workflow_dispatch:
+  push:
+    branches: ["codex/mesh-browser-proof"]
+    paths: ["tools/NovaSparx.MeshFixture/**", ".github/workflows/mesh-package-probe.yml"]
+  pull_request:
+    paths: ["tools/NovaSparx.MeshFixture/**", ".github/workflows/mesh-package-probe.yml"]
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Capture bounded real StaticMesh reference
+        run: dotnet run --project tools/NovaSparx.MeshFixture/NovaSparx.MeshFixture.csproj --configuration Release -- mesh-reference.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: real-mesh-reference
+          path: mesh-reference.json
+          if-no-files-found: ignore

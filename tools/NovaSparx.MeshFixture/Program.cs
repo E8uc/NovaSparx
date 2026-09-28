@@ -1,0 +1,93 @@
+// Offline reference capture, never a hosted endpoint. No external rendered images.
+using System.Security.Cryptography;
+using System.Text.Json;
+using CUE4Parse.FileProvider;
+using CUE4Parse.UE4.Assets.Exports.StaticMesh;
+using CUE4Parse.UE4.IO;
+using CUE4Parse.UE4.IO.Objects;
+using CUE4Parse.UE4.Readers;
+using CUE4Parse.UE4.Versions;
+using CUE4Parse_Conversion.Textures;
+using Microsoft.Extensions.Logging.Abstractions;
+using NovaSparx.Backend;
+
+using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(45) };
+var sources = new PublicFortniteSources(client, NullLogger<PublicFortniteSources>.Instance);
+var (manifest, build) = await sources.GetLiveManifestAsync(timeout.Token);
+var keys = await sources.GetAesKeysAsync(timeout.Token);
+var versions = new VersionContainer(EGame.GAME_UE6_0);
+using var provider = new StreamedFileProvider("Fortnite", versions, StringComparer.OrdinalIgnoreCase);
+var files = manifest.Files.ToDictionary(f => f.FileName.Replace('\\', '/'), StringComparer.OrdinalIgnoreCase);
+var tocs = new Dictionary<string, byte[]>();
+var budget = new ReadBudget();
+foreach (var name in new[] { "global.utoc", "pakchunk1009-WindowsClient.utoc" })
+{
+    var file = manifest.Files.Single(f => f.FileName.EndsWith("/" + name, StringComparison.OrdinalIgnoreCase));
+    await using var stream = file.GetStream();
+    if (stream.Length > 2 * 1024 * 1024) throw new InvalidDataException("TOC fixture exceeds 2 MiB");
+    var bytes = new byte[checked((int)stream.Length)];
+    await stream.ReadExactlyAsync(bytes, timeout.Token);
+    tocs[name] = bytes;
+    provider.RegisterVfs(new FByteArchive(file.FileName, bytes, versions), null,
+        path => new FStreamArchive(path, new BoundedReads(files[path.Replace('\\', '/')].GetStream(), budget, timeout.Token), versions));
+}
+await provider.MountAsync();
+await provider.SubmitKeysAsync(keys);
+if (provider.GlobalData is null) throw new InvalidDataException("Global script data failed to mount");
+var mappings = await sources.GetMappingsAsync(timeout.Token) ?? throw new InvalidDataException("No mappings");
+provider.MappingsContainer = mappings;
+var mappingBytes = await File.ReadAllBytesAsync(Path.Combine(sources.MappingsCache, mappings.FileName), timeout.Token);
+if (mappingBytes.Length > 24 * 1024 * 1024) throw new InvalidDataException("Mappings exceed fixture budget");
+var global = (IoStoreReader)provider.GetArchive("global.utoc");
+var scripts = global.Read(new FIoChunkId(0, 0, EIoChunkType5.ScriptObjects));
+
+
+var requested = "fortnitegame/plugins/gamefeatures/juno/figurecosmetics/content/props/emote/callwaiting/mesh/sm_callwaiting.uasset";
+var entry = provider.Files.Values.OfType<FIoStoreEntry>().Single(f =>
+    f.IsPackageData && f.Path.Equals(requested, StringComparison.OrdinalIgnoreCase));
+var rootObject = provider.LoadPackage(entry).GetExport(Path.GetFileNameWithoutExtension(entry.Path));
+if (rootObject is not UStaticMesh mesh) throw new InvalidDataException($"Expected StaticMesh, received {rootObject.ExportType}");
+var lods = mesh.RenderData?.LODs ?? throw new InvalidDataException("StaticMesh has no render data");
+var lodIndex = Array.FindIndex(lods, lod => !lod.SkipLod && lod.PositionVertexBuffer!.Verts.Length > 0);
+if (lodIndex < 0) throw new InvalidDataException("StaticMesh has no resident geometry LOD");
+var lod = lods[lodIndex];
+var vertices = lod.PositionVertexBuffer!.Verts;
+var indices = lod.IndexBuffer!.Buffer!;
+if (vertices.Length > 250_000 || indices.Length > 1_500_000 || indices.Length < 3)
+    throw new InvalidDataException("Mesh exceeds bounded preview budget");
+if (indices.Any(i => i >= vertices.Length)) throw new InvalidDataException("Invalid vertex index");
+var positions = vertices.SelectMany(v => new[] { (float)v.X, (float)v.Y, (float)v.Z }).ToArray();
+var uv0 = lod.VertexBuffer!.UV.SelectMany(v => v.UV.Length > 0 ? new[] { v.UV[0].U, v.UV[0].V } : new[] { 0f, 0f }).ToArray();
+var sections = lod.Sections.Select(s => new { s.MaterialIndex, s.FirstIndex, s.NumTriangles }).ToArray();
+string HashFloat(float[] values) { var bytes = new byte[values.Length * 4]; Buffer.BlockCopy(values, 0, bytes, 0, bytes.Length); return Hash(bytes); }
+var indexBytes = new byte[indices.Length * 4]; Buffer.BlockCopy(indices, 0, indexBytes, 0, indexBytes.Length);
+var output = new { build, path = entry.Path, containerToc = entry.IoStoreReader.Path,
+    rootType = rootObject.ExportType, lodIndex, vertexCount = vertices.Length, indexCount = indices.Length,
+    positionsSha256 = HashFloat(positions), indicesSha256 = Hash(indexBytes), uv0Sha256 = HashFloat(uv0), sections,
+    materialSlots = mesh.Materials.Length, logicalCasBytesRead = budget.Bytes,
+    browserMeshParsingProven = false };
+await File.WriteAllTextAsync(args[0], JsonSerializer.Serialize(output), timeout.Token);
+Console.WriteLine("REAL_MESH_REFERENCE " + JsonSerializer.Serialize(output));
+static string Hash(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes));
+sealed class ReadBudget { public long Bytes; }
+sealed class BoundedReads(Stream inner, ReadBudget budget, CancellationToken token) : Stream
+{
+    public override int Read(byte[] buffer, int offset, int count)
+    {
+        token.ThrowIfCancellationRequested();
+        if (count > 4 * 1024 * 1024 || Interlocked.Add(ref budget.Bytes, count) > 64 * 1024 * 1024)
+            throw new InvalidDataException("Reference capture exceeds bounded read budget");
+        return inner.Read(buffer, offset, count);
+    }
+    public override bool CanRead => true;
+    public override bool CanSeek => inner.CanSeek;
+    public override bool CanWrite => false;
+    public override long Length => inner.Length;
+    public override long Position { get => inner.Position; set => inner.Position = value; }
+    public override long Seek(long offset, SeekOrigin origin) => inner.Seek(offset, origin);
+    public override void Flush() { }
+    public override void SetLength(long value) => throw new NotSupportedException();
+    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    protected override void Dispose(bool disposing) { if (disposing) inner.Dispose(); base.Dispose(disposing); }
+}
