@@ -681,7 +681,50 @@ internal static class BrowserTextureRuntime
                     cancellationToken);
             }
 
-            BrowserMeshOutput.Emit(mesh, canonicalPath, cancellationToken);
+            string? ResolveReferencePath(CUE4Parse.UE4.Objects.UObject.FPackageIndex reference)
+            {
+                var direct = reference.ResolvedObject?.GetPathName() ?? string.Empty;
+                if (!string.IsNullOrWhiteSpace(direct))
+                    return direct;
+
+                if (!reference.IsImport || reference.Owner is not IoPackage ownerPackage)
+                    return null;
+
+                var importMapIndex = -reference.Index - 1;
+                if (importMapIndex < 0 || importMapIndex >= ownerPackage.ImportMap.Length)
+                    return null;
+
+                var objectIndex = ownerPackage.ImportMap[importMapIndex];
+                if (!objectIndex.IsPackageImport)
+                    return null;
+
+                var ownerPackageId = FPackageId.FromName(ownerPackage.Name);
+                var ownerStoreIndex = Array.IndexOf(containerHeader.PackageIds, ownerPackageId);
+                if (ownerStoreIndex < 0 || ownerStoreIndex >= containerHeader.StoreEntries.Length)
+                    return null;
+
+                var packageImport = objectIndex.AsPackageImportRef;
+                var ownerImports = containerHeader.StoreEntries[ownerStoreIndex].ImportedPackages;
+                if (packageImport.ImportedPackageIndex >= ownerImports.Length)
+                    return null;
+
+                var importedPackageId = ownerImports[packageImport.ImportedPackageIndex];
+                if (!targetReader.PackageIdIndex.TryGetValue(importedPackageId, out var importedFile) ||
+                    importedFile is not FIoStoreEntry importedEntry)
+                    return null;
+
+                if (!ReferenceEquals(importedEntry.IoStoreReader, targetReader))
+                    return null;
+
+                var resolved = NormalizeAssetPath(importedEntry.Path);
+                return string.IsNullOrWhiteSpace(resolved) ? null : resolved;
+            }
+
+            BrowserMeshOutput.Emit(
+                mesh,
+                canonicalPath,
+                cancellationToken,
+                ResolveReferencePath);
             return;
         }
 
