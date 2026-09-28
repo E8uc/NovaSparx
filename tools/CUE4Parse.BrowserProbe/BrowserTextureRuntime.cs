@@ -7,6 +7,7 @@ using CUE4Parse.UE4.Assets;
 using CUE4Parse.UE4.Assets.Exports.Texture;
 using CUE4Parse.UE4.Assets.Exports.StaticMesh;
 using CUE4Parse.UE4.Assets.Exports.Material;
+using CUE4Parse.UE4.Assets.Exports.Material.Parameters;
 using CUE4Parse.UE4.IO;
 using CUE4Parse.UE4.IO.Objects;
 using CUE4Parse.UE4.Readers;
@@ -35,6 +36,17 @@ internal static class BrowserTextureRuntime
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(UStaticMesh))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(UMaterialInstanceConstant))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors, typeof(FMaterialInstanceBasePropertyOverrides))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors, typeof(FStaticParameterSet))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors, typeof(FStaticParameterBase))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors, typeof(FStaticSwitchParameter))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors, typeof(FStaticComponentMaskParameter))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors, typeof(FNormalParameter))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors, typeof(FStaticTerrainLayerWeightParameter))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors, typeof(FStaticMaterialLayersParameter))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors, typeof(FMaterialParameterInfo))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors, typeof(FTextureParameterValue))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors, typeof(FScalarParameterValue))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors, typeof(FVectorParameterValue))]
     public static async Task RunAsync(
         string assetPath,
         string containerToc,
