@@ -94,7 +94,8 @@ var materialMetadata = mesh.Materials
                 .Select(parameter => new
                 {
                     name = parameter.Name,
-                    index = parameter.ParameterValue!.Index,
+                    path = parameter.ParameterValue!.ResolvedObject?.GetPathName() ?? string.Empty,
+                    index = parameter.ParameterValue.Index,
                     isImport = parameter.ParameterValue.IsImport
                 })
                 .OrderBy(parameter => parameter.name, StringComparer.OrdinalIgnoreCase)
