@@ -240,6 +240,37 @@ var locationContainers =
     new HashSet<string>(
         StringComparer.OrdinalIgnoreCase);
 
+static string PreferredContainer(
+    string current,
+    string candidate)
+{
+    var currentOnDemand =
+        current.Contains(
+            "_OnDemand",
+            StringComparison.OrdinalIgnoreCase);
+
+    var candidateOnDemand =
+        candidate.Contains(
+            "_OnDemand",
+            StringComparison.OrdinalIgnoreCase);
+
+    if (
+        currentOnDemand !=
+        candidateOnDemand)
+    {
+        return currentOnDemand
+            ? candidate
+            : current;
+    }
+
+    return string.Compare(
+            current,
+            candidate,
+            StringComparison.OrdinalIgnoreCase) <= 0
+        ? current
+        : candidate;
+}
+
 foreach (
     var entry in provider.Files
         .Values
@@ -283,8 +314,21 @@ foreach (
         continue;
     }
 
-    packageLocations[path] =
-        tocPath;
+    if (
+        packageLocations.TryGetValue(
+            path,
+            out var existingTocPath))
+    {
+        packageLocations[path] =
+            PreferredContainer(
+                existingTocPath,
+                tocPath);
+    }
+    else
+    {
+        packageLocations[path] =
+            tocPath;
+    }
 
     var packageId =
         entry.ChunkId
@@ -302,17 +346,17 @@ foreach (
             !string.Equals(
                 existingPackageLocation[0],
                 canonicalPath,
-                StringComparison.OrdinalIgnoreCase) ||
-            !string.Equals(
-                existingPackageLocation[1],
-                tocPath,
                 StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidDataException(
-                $"PackageId {packageId} maps to multiple package locations: " +
-                $"{existingPackageLocation[0]} @ {existingPackageLocation[1]} and " +
-                $"{canonicalPath} @ {tocPath}.");
+                $"PackageId {packageId} maps to multiple package paths: " +
+                $"{existingPackageLocation[0]} and {canonicalPath}.");
         }
+
+        existingPackageLocation[1] =
+            PreferredContainer(
+                existingPackageLocation[1],
+                tocPath);
     }
     else
     {
