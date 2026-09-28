@@ -26,7 +26,38 @@ internal static partial class BrowserMeshOutput
         if (sections.Any(s => s.materialIndex < 0 || (long)s.firstIndex + (long)s.numTriangles * 3 > indices.Length))
             throw new InvalidDataException("Invalid Mesh sections");
         token.ThrowIfCancellationRequested();
-        Render(JsonSerializer.Serialize(new { path, lodIndex, positions, indices, uv0, sections, materialSlotCount = mesh.Materials.Length }));
+        // Explicit streaming JSON avoids reflection, which is disabled in trimmed WASM.
+        using var output = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(output))
+        {
+            writer.WriteStartObject();
+            writer.WriteString("path", path);
+            writer.WriteNumber("lodIndex", lodIndex);
+            writer.WriteNumber("materialSlotCount", mesh.Materials.Length);
+            writer.WriteStartArray("positions");
+            foreach (var value in positions) writer.WriteNumberValue(value);
+            writer.WriteEndArray();
+            writer.WriteStartArray("indices");
+            foreach (var value in indices) writer.WriteNumberValue(value);
+            writer.WriteEndArray();
+            writer.WriteStartArray("uv0");
+            foreach (var value in uv0) writer.WriteNumberValue(value);
+            writer.WriteEndArray();
+            writer.WriteStartArray("sections");
+            foreach (var section in sections)
+            {
+                writer.WriteStartObject();
+                writer.WriteNumber("materialIndex", section.materialIndex);
+                writer.WriteNumber("firstIndex", section.firstIndex);
+                writer.WriteNumber("numTriangles", section.numTriangles);
+                writer.WriteEndObject();
+            }
+            writer.WriteEndArray();
+            writer.WriteEndObject();
+        }
+        if (output.Length > 24 * 1024 * 1024) throw new InvalidDataException("Mesh JSON budget exceeded");
+        token.ThrowIfCancellationRequested();
+        Render(System.Text.Encoding.UTF8.GetString(output.GetBuffer(), 0, checked((int)output.Length)));
         Console.WriteLine($"RUNTIME_MESH_BROWSER_OK|{path}|{vertices.Length}|{indices.Length}");
     }
 }
