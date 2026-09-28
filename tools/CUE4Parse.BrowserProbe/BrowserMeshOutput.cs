@@ -7,6 +7,7 @@ internal static partial class BrowserMeshOutput
 {
     private sealed record TextureParameterMetadata(
         string Name,
+        string Path,
         int Index,
         bool IsImport);
 
@@ -88,7 +89,8 @@ internal static partial class BrowserMeshOutput
                     .Where(parameter => parameter.ParameterValue is not null)
                     .Select(parameter => new TextureParameterMetadata(
                         parameter.Name,
-                        parameter.ParameterValue!.Index,
+                        parameter.ParameterValue!.ResolvedObject?.GetPathName() ?? string.Empty,
+                        parameter.ParameterValue.Index,
                         parameter.ParameterValue.IsImport))
                     .OrderBy(parameter => parameter.Name, StringComparer.OrdinalIgnoreCase)
                     .ThenBy(parameter => parameter.Index)
@@ -107,7 +109,9 @@ internal static partial class BrowserMeshOutput
                 if (textureParameters.Length > 128 ||
                     vectorParameters.Length > 128 ||
                     scalarParameters.Length > 256 ||
-                    textureParameters.Any(parameter => parameter.Name.Length > 256) ||
+                    textureParameters.Any(parameter =>
+                        parameter.Name.Length > 256 ||
+                        parameter.Path.Length > 1024) ||
                     vectorParameters.Any(name => name.Length > 256) ||
                     scalarParameters.Any(name => name.Length > 256))
                 {
@@ -149,6 +153,7 @@ internal static partial class BrowserMeshOutput
                 {
                     writer.WriteStartObject();
                     writer.WriteString("name", parameter.Name);
+                    writer.WriteString("path", parameter.Path);
                     writer.WriteNumber("index", parameter.Index);
                     writer.WriteBoolean("isImport", parameter.IsImport);
                     writer.WriteEndObject();
