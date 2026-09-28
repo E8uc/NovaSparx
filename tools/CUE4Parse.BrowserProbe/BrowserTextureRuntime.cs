@@ -24,7 +24,8 @@ internal static class BrowserTextureRuntime
     private const int MaxAesBytes = 2 * 1024 * 1024;
     private const int MaxMappingsBytes = 32 * 1024 * 1024;
     private const int MaxMappingsExpandedBytes = 48 * 1024 * 1024;
-    private const int MaxTocBytes = 16 * 1024 * 1024;
+    private const int MaxGlobalTocBytes = 16 * 1024 * 1024;
+    private const int MaxTargetTocBytes = 64 * 1024 * 1024;
     private const int MaxBlockBytes = 4 * 1024 * 1024;
     private const long MaxSparseBytes = 64L * 1024 * 1024;
     private const int DefaultPreviewSize = 1024;
@@ -238,7 +239,7 @@ internal static class BrowserTextureRuntime
             await ReadFileAsync(
                 globalTocFile
                     .GetStream(),
-                MaxTocBytes,
+                MaxGlobalTocBytes,
                 "global.utoc",
                 cancellationToken);
 
@@ -246,7 +247,7 @@ internal static class BrowserTextureRuntime
             await ReadFileAsync(
                 targetTocFile
                     .GetStream(),
-                MaxTocBytes,
+                MaxTargetTocBytes,
                 targetTocFile.FileName,
                 cancellationToken);
 
