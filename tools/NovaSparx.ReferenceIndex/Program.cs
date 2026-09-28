@@ -1260,6 +1260,205 @@ var nodes =
     registry
         .PreallocatedDependsNodeDataBuffers;
 
+var classCounts =
+    new Dictionary<
+        string,
+        int>(
+            StringComparer.OrdinalIgnoreCase);
+
+foreach (
+    var pair
+    in classByPackage)
+{
+    foreach (
+        var className
+        in pair.Value)
+    {
+        var leaf =
+            ClassLeaf(
+                className);
+
+        if (
+            classCounts.TryGetValue(
+                leaf,
+                out var existing))
+        {
+            classCounts[
+                leaf] =
+                existing +
+                1;
+        }
+        else
+        {
+            classCounts[
+                leaf] =
+                1;
+        }
+    }
+}
+
+var meshClassPackages =
+    0;
+
+var materialClassPackages =
+    0;
+
+var textureClassPackages =
+    0;
+
+foreach (
+    var pair
+    in classByPackage)
+{
+    if (
+        IsMeshClass(
+            pair.Value))
+    {
+        meshClassPackages++;
+    }
+
+    if (
+        IsMaterialClass(
+            pair.Value))
+    {
+        materialClassPackages++;
+    }
+
+    if (
+        IsTexture2DClass(
+            pair.Value))
+    {
+        textureClassPackages++;
+    }
+}
+
+var nodesWithPackageDependencies =
+    0;
+
+long totalPackageDependencies =
+    0;
+
+foreach (
+    var node
+    in nodes)
+{
+    if (
+        node.PackageDependencies is not null &&
+        node.PackageDependencies.Length >
+        0)
+    {
+        nodesWithPackageDependencies++;
+        totalPackageDependencies +=
+            node.PackageDependencies
+                .Length;
+    }
+}
+
+var topClassesText =
+    string.Join(
+        ",",
+        classCounts
+            .OrderByDescending(
+                pair =>
+                    pair.Value)
+            .ThenBy(
+                pair =>
+                    pair.Key,
+                StringComparer.OrdinalIgnoreCase)
+            .Take(
+                24)
+            .Select(
+                pair =>
+                    pair.Key +
+                    ":" +
+                    pair.Value));
+
+Console.WriteLine(
+    "ASSET_REGISTRY_VISUAL_DIAGNOSTIC|" +
+    "assets=" +
+    registry.PreallocatedAssetDataBuffers.Length +
+    "|classPackages=" +
+    classByPackage.Count +
+    "|meshClassPackages=" +
+    meshClassPackages +
+    "|materialClassPackages=" +
+    materialClassPackages +
+    "|textureClassPackages=" +
+    textureClassPackages +
+    "|nodes=" +
+    nodes.Length +
+    "|nodesWithPackageDependencies=" +
+    nodesWithPackageDependencies +
+    "|packageDependencies=" +
+    totalPackageDependencies +
+    "|topClasses=" +
+    topClassesText);
+
+var sampleCount =
+    0;
+
+foreach (
+    var sample
+    in nodes)
+{
+    var packageName =
+        sample.Identifier
+            ?.PackageName
+            .Text;
+
+    if (
+        string.IsNullOrWhiteSpace(
+            packageName))
+    {
+        continue;
+    }
+
+    classByPackage.TryGetValue(
+        packageName,
+        out var sampleClasses);
+
+    var sampleClassText =
+        sampleClasses is null
+            ? string.Empty
+            : string.Join(
+                ",",
+                sampleClasses);
+
+    var dependencyCount =
+        sample.PackageDependencies
+            is null
+            ? 0
+            : sample.PackageDependencies
+                .Length;
+
+    var referencerCount =
+        sample.Referencers
+            is null
+            ? 0
+            : sample.Referencers
+                .Length;
+
+    Console.WriteLine(
+        "ASSET_REGISTRY_NODE_SAMPLE|" +
+        "package=" +
+        packageName +
+        "|classes=" +
+        sampleClassText +
+        "|packageDeps=" +
+        dependencyCount +
+        "|referencers=" +
+        referencerCount);
+
+    sampleCount++;
+
+    if (
+        sampleCount >=
+        12)
+    {
+        break;
+    }
+}
+
 var nodeIndexByPackage =
     new Dictionary<
         string,
