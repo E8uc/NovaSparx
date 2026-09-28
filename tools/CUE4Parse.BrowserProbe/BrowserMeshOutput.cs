@@ -48,8 +48,22 @@ internal static partial class BrowserMeshOutput
             {
                 token.ThrowIfCancellationRequested();
 
-                if (material?.TryLoad<UMaterialInterface>(out var loadedMaterial) != true)
-                    throw new InvalidDataException($"Mesh material slot {slotIndex} could not be loaded.");
+                if (material is null)
+                    throw new InvalidDataException($"Mesh material slot {slotIndex} is null.");
+
+                UMaterialInterface loadedMaterial;
+                try
+                {
+                    loadedMaterial = material.Load<UMaterialInterface>()
+                        ?? throw new InvalidDataException(
+                            $"Mesh material slot {slotIndex} loaded no UMaterialInterface export.");
+                }
+                catch (Exception error)
+                {
+                    throw new InvalidDataException(
+                        $"Mesh material slot {slotIndex} load failed: {error.GetType().Name}: {error.Message}",
+                        error);
+                }
 
                 if (loadedMaterial is not UMaterialInstanceConstant instance)
                     throw new InvalidDataException(
