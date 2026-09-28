@@ -47,6 +47,7 @@ internal static class BrowserTextureRuntime
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors, typeof(FTextureParameterValue))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors, typeof(FScalarParameterValue))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors, typeof(FVectorParameterValue))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors, typeof(FMaterialTextureInfo))]
     public static async Task RunAsync(
         string assetPath,
         string containerToc,
