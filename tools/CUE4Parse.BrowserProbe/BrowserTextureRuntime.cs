@@ -6,6 +6,7 @@ using CUE4Parse.FileProvider;
 using CUE4Parse.UE4.Assets;
 using CUE4Parse.UE4.Assets.Exports.Texture;
 using CUE4Parse.UE4.Assets.Exports.StaticMesh;
+using CUE4Parse.UE4.Assets.Exports.Material;
 using CUE4Parse.UE4.IO;
 using CUE4Parse.UE4.IO.Objects;
 using CUE4Parse.UE4.Readers;
@@ -32,6 +33,7 @@ internal static class BrowserTextureRuntime
         DynamicallyAccessedMemberTypes.PublicParameterlessConstructor,
         typeof(UTexture2D))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(UStaticMesh))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(UMaterialInstanceConstant))]
     public static async Task RunAsync(
         string assetPath,
         string containerToc,
@@ -486,7 +488,25 @@ internal static class BrowserTextureRuntime
             new BrowserMemoryMappings(
                 mappingBytes);
 
-        if (resolveMesh) ObjectTypeRegistry.RegisterClass("StaticMesh", typeof(UStaticMesh));
+        if (resolveMesh)
+        {
+            ObjectTypeRegistry.RegisterClass(
+                "StaticMesh",
+                typeof(UStaticMesh));
+
+            ObjectTypeRegistry.RegisterClass(
+                "MaterialInstanceConstant",
+                typeof(UMaterialInstanceConstant));
+
+            if (Activator.CreateInstance(
+                    typeof(UMaterialInstanceConstant))
+                is not UMaterialInstanceConstant)
+            {
+                throw new InvalidOperationException(
+                    "MaterialInstanceConstant constructor is unavailable after browser trimming.");
+            }
+        }
+
         ObjectTypeRegistry.RegisterClass(
             "Texture2D",
             typeof(UTexture2D));
