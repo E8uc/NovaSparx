@@ -23,13 +23,17 @@ export async function proveMesh(page, manifestUrl, chunkBase) {
             if(m.exitCode!==0||!geometry)throw new Error('Mesh Worker completed without geometry');
             const hash=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('').toUpperCase();
             finish(null,{path:geometry.path,lodIndex:geometry.lodIndex,vertexCount:geometry.positions.byteLength/12,indexCount:geometry.indices.byteLength/4,
-              positionsSha256:await hash(geometry.positions),indicesSha256:await hash(geometry.indices),uv0Sha256:await hash(geometry.uv0),materialSlots:geometry.materialSlotCount});
+              positionsSha256:await hash(geometry.positions),indicesSha256:await hash(geometry.indices),uv0Sha256:await hash(geometry.uv0),
+              materialSlots:geometry.materialSlotCount,materialPaths:geometry.materialPaths});
           }catch(e){finish(e);}
         }
       };
     });
   },{reference,manifestUrl,chunkBase});
   for(const key of ['path','lodIndex','vertexCount','indexCount','positionsSha256','indicesSha256','uv0Sha256','materialSlots'])assert.equal(actual[key],reference[key],key);
+  assert.deepEqual(actual.materialPaths,reference.materialPaths,'materialPaths');
+  assert.equal(actual.materialPaths.length,actual.materialSlots,'material path count');
+  assert.ok(actual.materialPaths.some(Boolean),'Mesh has no resolved material path');
   const rendered=await page.evaluate(async()=>{
     const m=globalThis.meshProofGeometry;
     const result=await window.NovaSparxRenderer.render({
