@@ -421,8 +421,9 @@ internal static class BrowserTextureRuntime
                     .TocResource
                     .Header
                     .ContainerId
-                    .id,
+                    .Id,
                 0,
+                (byte)
                 EIoChunkType5
                     .ContainerHeader));
 
@@ -719,49 +720,45 @@ internal static class BrowserTextureRuntime
 
         void Add(
             string kind,
-            FPackageIndex? reference,
+            object? reference,
             string label)
         {
+            string? packageId =
+                null;
+
             if (
-                reference is null ||
-                reference.IsNull)
+                reference is
+                    FPackageIndex
+                    packageIndex &&
+                !packageIndex.IsNull)
             {
-                return;
+                packageId =
+                    ResolvePackageId(
+                        packageIndex,
+                        package,
+                        ownerEntry);
             }
-
-            AddResolved(
-                kind,
-                ResolvePackageId(
-                    reference,
-                    package,
-                    ownerEntry),
-                label);
-        }
-
-        void Add(
-            string kind,
-            CUE4Parse.UE4.Assets.Exports.UObject? reference,
-            string label)
-        {
-            var owner =
-                reference?.Owner;
-
-            if (
-                owner is null ||
-                string.IsNullOrWhiteSpace(
+            else if (
+                reference is
+                    CUE4Parse.UE4.Assets.Exports.UObject
+                    loadedObject &&
+                loadedObject.Owner is
+                    { } owner &&
+                !string.IsNullOrWhiteSpace(
                     owner.Name))
             {
-                return;
+                packageId =
+                    FPackageId
+                        .FromName(
+                            owner.Name)
+                        .id
+                        .ToString(
+                            "x16");
             }
 
             AddResolved(
                 kind,
-                FPackageId
-                    .FromName(
-                        owner.Name)
-                    .id
-                    .ToString(
-                        "x16"),
+                packageId,
                 label);
         }
 
