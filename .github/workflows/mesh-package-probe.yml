@@ -57,7 +57,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: E8uc/Fortnite-agent
-          ref: bd65554572e503825eabd0225fc30afdde2c5e48
+          ref: 369c51ac33e1ea57a0cc17d286a8d6816b6f7a74
           path: tools/fnaa-renderer
           sparse-checkout: Fortnite-Ai-Agent-GitHub-Cloudflare/novasparx-renderer.js
           sparse-checkout-cone-mode: false
