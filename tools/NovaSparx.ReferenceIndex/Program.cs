@@ -1376,6 +1376,26 @@ string[] ResolveMaterialTextures(
             continue;
         }
 
+        visualMeshDependencies++;
+
+        foreach (
+            var dependencyClass
+            in dependencyClasses)
+        {
+            var leaf =
+                ClassLeaf(
+                    dependencyClass);
+
+            visualMeshDependencyClasses[
+                leaf] =
+                visualMeshDependencyClasses
+                    .TryGetValue(
+                        leaf,
+                        out var count)
+                    ? count + 1
+                    : 1;
+        }
+
         if (
             IsTexture2DClass(
                 dependencyClasses))
@@ -1451,6 +1471,24 @@ var meshToTextures =
 var visualMaterialLinks =
     0;
 
+var visualMeshClassPackages =
+    0;
+
+var visualMeshLocations =
+    0;
+
+var visualMeshDependencies =
+    0;
+
+var visualMeshDependencyClasses =
+    new Dictionary<
+        string,
+        int>(
+            StringComparer.OrdinalIgnoreCase);
+
+var visualLocationMisses =
+    new List<string>();
+
 for (
     var index = 0;
     index < nodes.Length;
@@ -1476,6 +1514,8 @@ for (
         continue;
     }
 
+    visualMeshClassPackages++;
+
     var meshPath =
         CanonicalPathForPackage(
             meshPackage);
@@ -1484,8 +1524,18 @@ for (
         string.IsNullOrWhiteSpace(
             meshPath))
     {
+        if (
+            visualLocationMisses.Count <
+            12)
+        {
+            visualLocationMisses.Add(
+                meshPackage);
+        }
+
         continue;
     }
+
+    visualMeshLocations++;
 
     var textures =
         new SortedSet<string>(
@@ -1584,7 +1634,36 @@ for (
 }
 
 Console.WriteLine(
-    $"VISUAL_DEPENDENCY_GRAPH|meshes={meshToTextures.Count}|materials={materialTextureCache.Count}|materialLinks={visualMaterialLinks}");
+    $"VISUAL_DEPENDENCY_GRAPH|meshes={meshToTextures.Count}|meshClasses={visualMeshClassPackages}|meshLocations={visualMeshLocations}|dependencies={visualMeshDependencies}|materials={materialTextureCache.Count}|materialLinks={visualMaterialLinks}");
+
+Console.WriteLine(
+    "VISUAL_DEPENDENCY_CLASSES|" +
+    string.Join(
+        ",",
+        visualMeshDependencyClasses
+            .OrderByDescending(
+                pair =>
+                    pair.Value)
+            .ThenBy(
+                pair =>
+                    pair.Key,
+                StringComparer.OrdinalIgnoreCase)
+            .Take(
+                30)
+            .Select(
+                pair =>
+                    $"{pair.Key}:{pair.Value}")));
+
+if (
+    visualLocationMisses.Count >
+    0)
+{
+    Console.WriteLine(
+        "VISUAL_LOCATION_MISSES|" +
+        string.Join(
+            "|",
+            visualLocationMisses));
+}
 
 var meshToBlueprints =
     new Dictionary<
