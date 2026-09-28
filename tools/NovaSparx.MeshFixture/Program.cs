@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using CUE4Parse.FileProvider;
 using CUE4Parse.UE4.Assets.Exports.StaticMesh;
+using CUE4Parse.UE4.Assets.Exports.Material;
 using CUE4Parse.UE4.IO;
 using CUE4Parse.UE4.IO.Objects;
 using CUE4Parse.UE4.Readers;
@@ -74,12 +75,49 @@ var materialPaths = mesh.Materials
     .ToArray();
 if (materialPaths.Length != mesh.Materials.Length || materialPaths.Any(value => value.Length > 1024))
     throw new InvalidDataException("StaticMesh material paths are invalid");
+
+var materialMetadata = mesh.Materials
+    .Select((material, slotIndex) =>
+    {
+        if (material?.TryLoad<UMaterialInterface>(out var loadedMaterial) != true)
+            throw new InvalidDataException($"StaticMesh material slot {slotIndex} could not be loaded.");
+
+        if (loadedMaterial is not UMaterialInstanceConstant instance)
+            throw new InvalidDataException(
+                $"StaticMesh material slot {slotIndex} resolved to {loadedMaterial.ExportType}; expected MaterialInstanceConstant.");
+
+        return new
+        {
+            exportType = loadedMaterial.ExportType,
+            textureParameters = instance.TextureParameterValues
+                .Where(parameter => parameter.ParameterValue is not null)
+                .Select(parameter => new
+                {
+                    name = parameter.Name,
+                    index = parameter.ParameterValue!.Index,
+                    isImport = parameter.ParameterValue.IsImport
+                })
+                .OrderBy(parameter => parameter.name, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(parameter => parameter.index)
+                .ToArray(),
+            vectorParameters = instance.VectorParameterValues
+                .Select(parameter => parameter.Name)
+                .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
+                .ToArray(),
+            scalarParameters = instance.ScalarParameterValues
+                .Select(parameter => parameter.Name)
+                .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
+                .ToArray()
+        };
+    })
+    .ToArray();
+
 string HashFloat(float[] values) { var bytes = new byte[values.Length * 4]; Buffer.BlockCopy(values, 0, bytes, 0, bytes.Length); return Hash(bytes); }
 var indexBytes = new byte[indices.Length * 4]; Buffer.BlockCopy(indices, 0, indexBytes, 0, indexBytes.Length);
 var output = new { build, path = entry.Path, containerToc = entry.IoStoreReader.Path,
     rootType = rootObject.ExportType, lodIndex, vertexCount = vertices.Length, indexCount = indices.Length,
     positionsSha256 = HashFloat(positions), indicesSha256 = Hash(indexBytes), uv0Sha256 = HashFloat(uv0), sections,
-    materialSlots = mesh.Materials.Length, materialPaths, logicalCasBytesRead = budget.Bytes,
+    materialSlots = mesh.Materials.Length, materialPaths, materialMetadata, logicalCasBytesRead = budget.Bytes,
     browserMeshParsingProven = false };
 await File.WriteAllTextAsync(args[0], JsonSerializer.Serialize(output), timeout.Token);
 Console.WriteLine("REAL_MESH_REFERENCE " + JsonSerializer.Serialize(output));
