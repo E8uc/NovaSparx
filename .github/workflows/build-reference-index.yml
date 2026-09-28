@@ -107,6 +107,7 @@ jobs:
           test -s web/package-id-index/manifest.json
           test -s web/asset-list/manifest.json
           test -s web/asset-list/fortnite_assets.gz
+          test -s web/visual-index/manifest.json
 
           python - <<'PY'
           import gzip
@@ -146,6 +147,73 @@ jobs:
               )
 
           print(f"Validated {count:,} canonical Fortnite asset paths.")
+
+          visual_manifest = json.loads(
+              Path("web/visual-index/manifest.json").read_text(encoding="utf-8")
+          )
+
+          if visual_manifest.get("schema") != "novasparx.visual-textures.v1":
+              raise SystemExit("Unexpected visual-index schema.")
+
+          if visual_manifest.get("hash") != "fnv1a32-low-byte":
+              raise SystemExit("Unexpected visual-index hash.")
+
+          if visual_manifest.get("valueProperty") != "textures":
+              raise SystemExit("Unexpected visual-index value property.")
+
+          visual_expected = int(visual_manifest.get("entries") or 0)
+          if visual_expected < 1:
+              raise SystemExit("Visual index contains no Mesh -> Texture entries.")
+
+          visual_count = 0
+          visual_shards = sorted(Path("web/visual-index").glob("*.json.gz"))
+
+          if not visual_shards:
+              raise SystemExit("Visual index contains no shards.")
+
+          for shard_path in visual_shards:
+              with gzip.open(shard_path, "rt", encoding="utf-8") as handle:
+                  shard = json.load(handle)
+
+              if shard.get("schema") != "novasparx.visual-textures.v1":
+                  raise SystemExit(f"Unexpected visual shard schema: {shard_path}")
+
+              if shard.get("valueProperty") != "textures":
+                  raise SystemExit(f"Unexpected visual shard value property: {shard_path}")
+
+              items = shard.get("items")
+              if not isinstance(items, dict):
+                  raise SystemExit(f"Visual shard has no item map: {shard_path}")
+
+              for mesh_path, textures in items.items():
+                  if not isinstance(mesh_path, str) or not mesh_path.endswith(".uasset"):
+                      raise SystemExit(f"Invalid visual Mesh path: {mesh_path!r}")
+
+                  if not isinstance(textures, list) or not textures:
+                      raise SystemExit(f"Mesh has no Texture paths: {mesh_path}")
+
+                  for texture_path in textures:
+                      if (
+                          not isinstance(texture_path, str)
+                          or not texture_path.lower().endswith(".uasset")
+                          or ".." in texture_path
+                          or "://" in texture_path
+                      ):
+                          raise SystemExit(
+                              f"Invalid visual Texture path for {mesh_path}: {texture_path!r}"
+                          )
+
+                  visual_count += 1
+
+          if visual_count != visual_expected:
+              raise SystemExit(
+                  f"Visual-index count mismatch: manifest={visual_expected}, shards={visual_count}"
+              )
+
+          print(
+              f"Validated {visual_count:,} trusted Mesh -> Texture visual entries "
+              f"across {len(visual_shards)} shards."
+          )
           PY
 
       - name: Verify real Texture locations before merging index changes
@@ -173,12 +241,14 @@ jobs:
             "$generated/reference-index" \
             "$generated/location-index" \
             "$generated/package-id-index" \
-            "$generated/asset-list"
+            "$generated/asset-list" \
+            "$generated/visual-index"
 
           cp -a web/reference-index/. "$generated/reference-index/"
           cp -a web/location-index/. "$generated/location-index/"
           cp -a web/package-id-index/. "$generated/package-id-index/"
           cp -a web/asset-list/. "$generated/asset-list/"
+          cp -a web/visual-index/. "$generated/visual-index/"
 
           git fetch origin main
           git reset --hard origin/main
@@ -187,18 +257,21 @@ jobs:
             web/reference-index \
             web/location-index \
             web/package-id-index \
-            web/asset-list
+            web/asset-list \
+            web/visual-index
 
           mkdir -p \
             web/reference-index \
             web/location-index \
             web/package-id-index \
-            web/asset-list
+            web/asset-list \
+            web/visual-index
 
           cp -a "$generated/reference-index"/. web/reference-index/
           cp -a "$generated/location-index"/. web/location-index/
           cp -a "$generated/package-id-index"/. web/package-id-index/
           cp -a "$generated/asset-list"/. web/asset-list/
+          cp -a "$generated/visual-index"/. web/visual-index/
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -207,7 +280,8 @@ jobs:
             web/reference-index \
             web/location-index \
             web/package-id-index \
-            web/asset-list
+            web/asset-list \
+            web/visual-index
 
           if git diff --cached --quiet; then
             echo "Generated indices are already current."
