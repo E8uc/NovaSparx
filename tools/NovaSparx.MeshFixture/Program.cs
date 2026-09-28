@@ -46,6 +46,7 @@ var scripts = global.Read(new FIoChunkId(0, 0, EIoChunkType5.ScriptObjects));
 var requested = "fortnitegame/plugins/gamefeatures/juno/figurecosmetics/content/props/emote/callwaiting/mesh/sm_callwaiting.uasset";
 var entry = provider.Files.Values.OfType<FIoStoreEntry>().Single(f =>
     f.IsPackageData && f.Path.Equals(requested, StringComparison.OrdinalIgnoreCase));
+CUE4Parse.Globals.FatalObjectSerializationErrors = true;
 var rootObject = provider.LoadPackage(entry).GetExport(Path.GetFileNameWithoutExtension(entry.Path));
 if (rootObject is not UStaticMesh mesh) throw new InvalidDataException($"Expected StaticMesh, received {rootObject.ExportType}");
 var lods = mesh.RenderData?.LODs ?? throw new InvalidDataException("StaticMesh has no render data");
