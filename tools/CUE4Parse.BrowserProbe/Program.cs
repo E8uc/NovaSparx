@@ -16,6 +16,9 @@ if (!OperatingSystem.IsBrowser())
     return 2;
 }
 
+var resolveMesh = args.Any(argument => argument.StartsWith("--resolve-mesh-path=", StringComparison.Ordinal));
+// Reuse the proven bounded IoStore transport; root decoding remains type-specific.
+if (resolveMesh) args = args.Select(argument => argument.Replace("--resolve-mesh-", "--resolve-texture-", StringComparison.Ordinal)).ToArray();
 var texturePathArgument = args.FirstOrDefault(
     argument => argument.StartsWith(
         "--resolve-texture-path=",
@@ -117,7 +120,8 @@ if (texturePathArgument is not null)
         mappingsApiUrl,
         aesApiUrl,
         maxPreviewSize,
-        timeout.Token);
+        timeout.Token,
+        resolveMesh);
 
     return 0;
 }

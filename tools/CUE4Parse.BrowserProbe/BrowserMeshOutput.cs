@@ -1,0 +1,224 @@
+using System.Runtime.InteropServices.JavaScript;
+using System.Text.Json;
+using CUE4Parse.UE4.Assets.Exports.StaticMesh;
+using CUE4Parse.UE4.Assets.Exports.Material;
+using CUE4Parse.UE4.Objects.UObject;
+
+internal static partial class BrowserMeshOutput
+{
+    private sealed record TextureParameterMetadata(
+        string Name,
+        string Path,
+        string PackageId,
+        int Index,
+        bool IsImport);
+
+    private sealed record MaterialMetadata(
+        string ExportType,
+        TextureParameterMetadata[] TextureParameters,
+        string[] VectorParameters,
+        string[] ScalarParameters);
+
+    [JSImport("render", "mesh-view")]
+    private static partial void Render(string geometry);
+
+    public static void Emit(
+        UStaticMesh mesh,
+        string path,
+        CancellationToken token,
+        Func<FPackageIndex, string?>? resolveReferencePath = null,
+        Func<FPackageIndex, string?>? resolveReferencePackageId = null)
+    {
+        var lods = mesh.RenderData?.LODs ?? throw new InvalidDataException("Mesh has no render data");
+        var lodIndex = Array.FindIndex(lods, lod => !lod.SkipLod && lod.PositionVertexBuffer!.Verts.Length > 0);
+        if (lodIndex < 0) throw new InvalidDataException("Mesh has no resident geometry LOD");
+        var lod = lods[lodIndex];
+        var vertices = lod.PositionVertexBuffer!.Verts;
+        var indices = lod.IndexBuffer!.Buffer!;
+        if (vertices.Length > 250_000 || indices.Length > 1_500_000 || indices.Length < 3 || indices.Length % 3 != 0)
+            throw new InvalidDataException("Mesh geometry budget exceeded");
+        if (indices.Any(i => i >= vertices.Length)) throw new InvalidDataException("Invalid Mesh indices");
+        var positions = vertices.SelectMany(v => new[] { (float)v.X, (float)v.Y, (float)v.Z }).ToArray();
+        var uv0 = lod.VertexBuffer!.UV.SelectMany(v => v.UV.Length > 0 ? new[] { v.UV[0].U, v.UV[0].V } : new[] { 0f, 0f }).ToArray();
+        if (uv0.Length != vertices.Length * 2 || positions.Any(v => !float.IsFinite(v)) || uv0.Any(v => !float.IsFinite(v)))
+            throw new InvalidDataException("Invalid Mesh coordinates");
+        var sections = lod.Sections.Select(s => new { materialIndex = s.MaterialIndex, firstIndex = s.FirstIndex, numTriangles = s.NumTriangles }).ToArray();
+        if (sections.Any(s => s.materialIndex < 0 || (long)s.firstIndex + (long)s.numTriangles * 3 > indices.Length))
+            throw new InvalidDataException("Invalid Mesh sections");
+        var materialPaths = mesh.Materials
+            .Select(material => material?.ResolvedObject?.GetPathName() ?? string.Empty)
+            .ToArray();
+        if (materialPaths.Length != mesh.Materials.Length || materialPaths.Any(value => value.Length > 1024))
+            throw new InvalidDataException("Invalid Mesh material paths");
+
+        var materialMetadata = mesh.Materials
+            .Select((material, slotIndex) =>
+            {
+                token.ThrowIfCancellationRequested();
+
+                if (material is null)
+                    throw new InvalidDataException($"Mesh material slot {slotIndex} is null.");
+
+                UMaterialInterface loadedMaterial;
+                try
+                {
+                    loadedMaterial = material.Load<UMaterialInterface>()
+                        ?? throw new InvalidDataException(
+                            $"Mesh material slot {slotIndex} loaded no UMaterialInterface export.");
+                }
+                catch (Exception error)
+                {
+                    static string Describe(Exception value)
+                    {
+                        var parts = new List<string>();
+                        Exception? current = value;
+                        var depth = 0;
+
+                        while (current is not null && depth++ < 8)
+                        {
+                            parts.Add($"{current.GetType().Name}: {current.Message}");
+                            current = current.InnerException;
+                        }
+
+                        return string.Join(" -> ", parts);
+                    }
+
+                    throw new InvalidDataException(
+                        $"Mesh material slot {slotIndex} load failed: {Describe(error)}",
+                        error);
+                }
+
+                if (loadedMaterial is not UMaterialInstanceConstant instance)
+                    throw new InvalidDataException(
+                        $"Mesh material slot {slotIndex} resolved to {loadedMaterial.ExportType}; expected MaterialInstanceConstant.");
+
+                var textureParameters = instance.TextureParameterValues
+                    .Where(parameter => parameter.ParameterValue is not null)
+                    .Select(parameter =>
+                    {
+                        var reference = parameter.ParameterValue!;
+                        var resolvedPath = reference.ResolvedObject?.GetPathName() ?? string.Empty;
+
+                        if (string.IsNullOrWhiteSpace(resolvedPath) && resolveReferencePath is not null)
+                            resolvedPath = resolveReferencePath(reference) ?? string.Empty;
+
+                        var packageId =
+                            resolveReferencePackageId?.Invoke(reference)
+                            ?? string.Empty;
+
+                        return new TextureParameterMetadata(
+                            parameter.Name,
+                            resolvedPath,
+                            packageId,
+                            reference.Index,
+                            reference.IsImport);
+                    })
+                    .OrderBy(parameter => parameter.Name, StringComparer.OrdinalIgnoreCase)
+                    .ThenBy(parameter => parameter.Index)
+                    .ToArray();
+
+                var vectorParameters = instance.VectorParameterValues
+                    .Select(parameter => parameter.Name)
+                    .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
+                    .ToArray();
+
+                var scalarParameters = instance.ScalarParameterValues
+                    .Select(parameter => parameter.Name)
+                    .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
+                    .ToArray();
+
+                if (textureParameters.Length > 128 ||
+                    vectorParameters.Length > 128 ||
+                    scalarParameters.Length > 256 ||
+                    textureParameters.Any(parameter =>
+                        parameter.Name.Length > 256 ||
+                        parameter.Path.Length > 1024 ||
+                        parameter.PackageId.Length > 16) ||
+                    vectorParameters.Any(name => name.Length > 256) ||
+                    scalarParameters.Any(name => name.Length > 256))
+                {
+                    throw new InvalidDataException("Mesh material parameter metadata exceeds browser budget.");
+                }
+
+                return new MaterialMetadata(
+                    loadedMaterial.ExportType,
+                    textureParameters,
+                    vectorParameters,
+                    scalarParameters);
+            })
+            .ToArray();
+
+        if (materialMetadata.Length != mesh.Materials.Length)
+            throw new InvalidDataException("Mesh material metadata count does not match material slots.");
+
+        token.ThrowIfCancellationRequested();
+        // Explicit streaming JSON avoids reflection, which is disabled in trimmed WASM.
+        using var output = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(output))
+        {
+            writer.WriteStartObject();
+            writer.WriteString("path", path);
+            writer.WriteNumber("lodIndex", lodIndex);
+            writer.WriteNumber("materialSlotCount", mesh.Materials.Length);
+            writer.WriteStartArray("materialPaths");
+            foreach (var value in materialPaths) writer.WriteStringValue(value);
+            writer.WriteEndArray();
+
+            writer.WriteStartArray("materialMetadata");
+            foreach (var material in materialMetadata)
+            {
+                writer.WriteStartObject();
+                writer.WriteString("exportType", material.ExportType);
+
+                writer.WriteStartArray("textureParameters");
+                foreach (var parameter in material.TextureParameters)
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("name", parameter.Name);
+                    writer.WriteString("path", parameter.Path);
+                    writer.WriteString("packageId", parameter.PackageId);
+                    writer.WriteNumber("index", parameter.Index);
+                    writer.WriteBoolean("isImport", parameter.IsImport);
+                    writer.WriteEndObject();
+                }
+                writer.WriteEndArray();
+
+                writer.WriteStartArray("vectorParameters");
+                foreach (var name in material.VectorParameters) writer.WriteStringValue(name);
+                writer.WriteEndArray();
+
+                writer.WriteStartArray("scalarParameters");
+                foreach (var name in material.ScalarParameters) writer.WriteStringValue(name);
+                writer.WriteEndArray();
+
+                writer.WriteEndObject();
+            }
+            writer.WriteEndArray();
+
+            writer.WriteStartArray("positions");
+            foreach (var value in positions) writer.WriteNumberValue(value);
+            writer.WriteEndArray();
+            writer.WriteStartArray("indices");
+            foreach (var value in indices) writer.WriteNumberValue(value);
+            writer.WriteEndArray();
+            writer.WriteStartArray("uv0");
+            foreach (var value in uv0) writer.WriteNumberValue(value);
+            writer.WriteEndArray();
+            writer.WriteStartArray("sections");
+            foreach (var section in sections)
+            {
+                writer.WriteStartObject();
+                writer.WriteNumber("materialIndex", section.materialIndex);
+                writer.WriteNumber("firstIndex", section.firstIndex);
+                writer.WriteNumber("numTriangles", section.numTriangles);
+                writer.WriteEndObject();
+            }
+            writer.WriteEndArray();
+            writer.WriteEndObject();
+        }
+        if (output.Length > 24 * 1024 * 1024) throw new InvalidDataException("Mesh JSON budget exceeded");
+        token.ThrowIfCancellationRequested();
+        Render(System.Text.Encoding.UTF8.GetString(output.GetBuffer(), 0, checked((int)output.Length)));
+        Console.WriteLine($"RUNTIME_MESH_BROWSER_OK|{path}|{vertices.Length}|{indices.Length}");
+    }
+}

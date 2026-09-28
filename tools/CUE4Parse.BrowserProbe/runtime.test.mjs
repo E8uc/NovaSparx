@@ -276,7 +276,7 @@ const server = http.createServer(async (req, res) => {
       res.end(Buffer.from(bytes));
       return;
     }
-  if (/^\/location-index\/(manifest\.json|[a-f0-9]{2}\.json\.gz)$/.test(pathname)) {
+  if (/^\/(?:location-index|package-id-index)\/(manifest\.json|[a-f0-9]{2}\.json\.gz)$/.test(pathname)) {
     try {
       const bytes = fs.readFileSync(path.resolve('web', '.' + pathname));
       res.setHeader('Content-Type', pathname.endsWith('.gz') ? 'application/gzip' : 'application/json');
@@ -285,8 +285,13 @@ const server = http.createServer(async (req, res) => {
     } catch { res.writeHead(404).end(); }
     return;
   }
+  if (pathname === '/mesh-renderer.js' && process.env.MESH_ONLY === '1') {
+    res.setHeader('Content-Type','text/javascript');
+    res.end(fs.readFileSync('tools/fnaa-renderer/Fortnite-Ai-Agent-GitHub-Cloudflare/novasparx-renderer.js'));return;
+  }
   if (pathname === '/') {
     res.setHeader('Content-Type', 'text/html');
+    if (process.env.MESH_ONLY === '1') { res.end('<!doctype html><title>Mesh Worker proof</title>'); return; }
     res.end('<!doctype html><meta charset="utf-8"><title>CUE4Parse browser runtime proof</title><script type="module" src="/main.js"></script>');
     return;
   }
@@ -317,6 +322,12 @@ try {
     if (new URL(response.url()).pathname.endsWith('.wasm')) wasmBytes += Number(response.headers()['content-length'] || 0);
   });
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  if (process.env.MESH_ONLY === '1') {
+    const live=await (liveManifestPromise ||= resolveRawManifest(LIVE_MANIFEST_ENDPOINT));
+    const {proveMesh}=await import('./mesh-runtime-proof.mjs');
+    result={mesh:await proveMesh(page,live.source,LIVE_CHUNK_BASE.toString()),relayRequests,relayBytes};
+    assert.ok(relayRequests>0 && relayBytes>0,'Mesh proof must consume real relay bytes');
+  } else {
   await page.waitForFunction(() => ['ready','failed'].includes(globalThis.cue4parseProbe?.state), null, { timeout: 120000 });
   result = await page.evaluate(() => ({ ...globalThis.cue4parseProbe, userAgent: navigator.userAgent,
     wasmResources: performance.getEntriesByType('resource').filter(r => r.name.endsWith('.wasm')).map(r => ({url:r.name, bytes:r.encodedBodySize})) }));
@@ -1533,6 +1544,7 @@ try {
   );
   result.ctrPreCancellationProven = true;
   console.log('AES_CTR_CANCELLATION_PROVEN_AT_BROWSER_BOUNDARY');
+  }
 } finally {
   fs.writeFileSync('browser-runtime-proof.json', JSON.stringify({result, logs, wasmBytes}, null, 2));
   await browser?.close();

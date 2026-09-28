@@ -316,14 +316,54 @@ try {
     }
   });
 
+  setModuleImports("mesh-view", {
+    render(encoded) {
+      if (typeof encoded !== "string" || encoded.length > 24 * 1024 * 1024)
+        throw new Error("Mesh output budget exceeded");
+      const mesh = JSON.parse(encoded);
+      if (!Array.isArray(mesh.positions) || !Array.isArray(mesh.indices) ||
+          mesh.positions.length < 9 || mesh.positions.length > 750000 || mesh.positions.length % 3 ||
+          mesh.indices.length < 3 || mesh.indices.length > 1500000 || mesh.indices.length % 3 ||
+          mesh.positions.some(v => !Number.isFinite(v)) ||
+          mesh.indices.some(v => !Number.isInteger(v) || v < 0 || v >= mesh.positions.length / 3) ||
+          !Array.isArray(mesh.uv0) || mesh.uv0.length !== mesh.positions.length / 3 * 2 ||
+          mesh.uv0.some(v => !Number.isFinite(v)) ||
+          !Number.isInteger(mesh.materialSlotCount) || mesh.materialSlotCount < 0 || mesh.materialSlotCount > 256 ||
+          !Array.isArray(mesh.materialPaths) || mesh.materialPaths.length !== mesh.materialSlotCount ||
+          mesh.materialPaths.some(value => typeof value !== "string" || value.length > 1024) ||
+          !Array.isArray(mesh.materialMetadata) || mesh.materialMetadata.length !== mesh.materialSlotCount ||
+          mesh.materialMetadata.some(material =>
+            !material || typeof material !== "object" ||
+            typeof material.exportType !== "string" || material.exportType.length > 128 ||
+            !Array.isArray(material.textureParameters) || material.textureParameters.length > 128 ||
+            material.textureParameters.some(parameter =>
+              !parameter || typeof parameter !== "object" ||
+              typeof parameter.name !== "string" || parameter.name.length > 256 ||
+              typeof parameter.path !== "string" || parameter.path.length > 1024 ||
+              typeof parameter.packageId !== "string" || parameter.packageId.length > 16 ||
+              (parameter.packageId && !/^[0-9a-f]{16}$/i.test(parameter.packageId)) ||
+              !Number.isInteger(parameter.index) ||
+              typeof parameter.isImport !== "boolean") ||
+            !Array.isArray(material.vectorParameters) || material.vectorParameters.length > 128 ||
+            material.vectorParameters.some(name => typeof name !== "string" || name.length > 256) ||
+            !Array.isArray(material.scalarParameters) || material.scalarParameters.length > 256 ||
+            material.scalarParameters.some(name => typeof name !== "string" || name.length > 256)))
+        throw new Error("Invalid Mesh geometry or material metadata");
+      const positions = new Float32Array(mesh.positions).buffer;
+      const indices = new Uint32Array(mesh.indices).buffer;
+      const uv0 = new Float32Array(mesh.uv0).buffer;
+      postMessage({ ...mesh, type: "mesh", positions, indices, uv0 }, [positions, indices, uv0]);
+    }
+  });
+
   const workerUrl =
     new URL(
       globalThis.location.href
     );
 
-  const test =
-    workerUrl.searchParams
-      .get("test");
+  const requestedTest = workerUrl.searchParams.get("test");
+  const meshMode = requestedTest === "resolve-mesh-relay";
+  const test = meshMode ? "resolve-texture-relay" : requestedTest;
 
   let restoreFetch =
     () => {};
@@ -425,7 +465,7 @@ try {
   const exitCode =
     await runMain(
       getConfig().mainAssemblyName,
-      args
+      meshMode ? args.map(arg => arg.replace("--resolve-texture-", "--resolve-mesh-")) : args
     );
 
   restoreFetch?.();

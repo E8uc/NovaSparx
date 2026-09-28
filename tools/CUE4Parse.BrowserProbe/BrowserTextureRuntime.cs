@@ -5,6 +5,9 @@ using CUE4Parse.Encryption.Aes;
 using CUE4Parse.FileProvider;
 using CUE4Parse.UE4.Assets;
 using CUE4Parse.UE4.Assets.Exports.Texture;
+using CUE4Parse.UE4.Assets.Exports.StaticMesh;
+using CUE4Parse.UE4.Assets.Exports.Material;
+using CUE4Parse.UE4.Assets.Exports.Material.Parameters;
 using CUE4Parse.UE4.IO;
 using CUE4Parse.UE4.IO.Objects;
 using CUE4Parse.UE4.Readers;
@@ -21,7 +24,7 @@ internal static class BrowserTextureRuntime
     private const int MaxAesBytes = 2 * 1024 * 1024;
     private const int MaxMappingsBytes = 32 * 1024 * 1024;
     private const int MaxMappingsExpandedBytes = 48 * 1024 * 1024;
-    private const int MaxTocBytes = 2 * 1024 * 1024;
+    private const int MaxTocBytes = 16 * 1024 * 1024;
     private const int MaxBlockBytes = 4 * 1024 * 1024;
     private const long MaxSparseBytes = 64L * 1024 * 1024;
     private const int DefaultPreviewSize = 1024;
@@ -30,6 +33,20 @@ internal static class BrowserTextureRuntime
     [DynamicDependency(
         DynamicallyAccessedMemberTypes.PublicParameterlessConstructor,
         typeof(UTexture2D))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(UStaticMesh))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(UMaterialInstanceConstant))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors, typeof(FMaterialInstanceBasePropertyOverrides))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors, typeof(FStaticParameterSet))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors, typeof(FStaticParameterBase))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors, typeof(FStaticSwitchParameter))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors, typeof(FStaticComponentMaskParameter))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors, typeof(FNormalParameter))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors, typeof(FStaticTerrainLayerWeightParameter))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors, typeof(FStaticMaterialLayersParameter))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors, typeof(FMaterialParameterInfo))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors, typeof(FTextureParameterValue))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors, typeof(FScalarParameterValue))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors, typeof(FVectorParameterValue))]
     public static async Task RunAsync(
         string assetPath,
         string containerToc,
@@ -38,7 +55,8 @@ internal static class BrowserTextureRuntime
         string mappingsApiUrl,
         string aesApiUrl,
         int maxPreviewSize,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool resolveMesh = false)
     {
         if (!OperatingSystem.IsBrowser())
             throw new PlatformNotSupportedException(
@@ -234,7 +252,10 @@ internal static class BrowserTextureRuntime
 
         var versions =
             new VersionContainer(
-                EGame.GAME_UE6_0);
+                EGame.GAME_UE6_0,
+                optionOverrides: resolveMesh
+                    ? new Dictionary<string, bool> { ["StaticMesh.KeepMobileMinLODSettingOnDesktop"] = true }
+                    : null);
 
         var sparse =
             new Dictionary<
@@ -480,6 +501,25 @@ internal static class BrowserTextureRuntime
             new BrowserMemoryMappings(
                 mappingBytes);
 
+        if (resolveMesh)
+        {
+            ObjectTypeRegistry.RegisterClass(
+                "StaticMesh",
+                typeof(UStaticMesh));
+
+            ObjectTypeRegistry.RegisterClass(
+                "MaterialInstanceConstant",
+                typeof(UMaterialInstanceConstant));
+
+            if (Activator.CreateInstance(
+                    typeof(UMaterialInstanceConstant))
+                is not UMaterialInstanceConstant)
+            {
+                throw new InvalidOperationException(
+                    "MaterialInstanceConstant constructor is unavailable after browser trimming.");
+            }
+        }
+
         ObjectTypeRegistry.RegisterClass(
             "Texture2D",
             typeof(UTexture2D));
@@ -513,6 +553,243 @@ internal static class BrowserTextureRuntime
                     targetEntry)
                 .GetExport(
                     objectName);
+
+        if (resolveMesh)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (rootObject is not UStaticMesh mesh)
+                throw new InvalidDataException($"Expected StaticMesh, received {rootObject.ExportType}");
+
+            if (mesh.Owner is not IoPackage meshPackage)
+                throw new InvalidDataException("StaticMesh owner is not an IoStore package.");
+
+            var containerHeader =
+                targetReader.ContainerHeader
+                ?? throw new InvalidDataException("Target IoStore container header is unavailable.");
+
+            var targetPackageId =
+                targetEntry
+                    .ChunkId
+                    .AsPackageId();
+
+            var storeEntryIndex =
+                Array.IndexOf(
+                    containerHeader.PackageIds,
+                    targetPackageId);
+
+            if (storeEntryIndex < 0 ||
+                storeEntryIndex >= containerHeader.StoreEntries.Length)
+            {
+                throw new InvalidDataException(
+                    "StaticMesh package store entry is unavailable.");
+            }
+
+            var importedPackageIds =
+                containerHeader
+                    .StoreEntries[storeEntryIndex]
+                    .ImportedPackages;
+
+            var materialChunkIds =
+                new HashSet<FIoChunkId>();
+
+            foreach (var material in mesh.Materials)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                if (material is null ||
+                    material.IsNull ||
+                    !material.IsImport)
+                {
+                    continue;
+                }
+
+                if (!ReferenceEquals(
+                        material.Owner,
+                        meshPackage))
+                {
+                    throw new InvalidDataException(
+                        "StaticMesh material reference owner does not match the Mesh package.");
+                }
+
+                var importMapIndex =
+                    -material.Index - 1;
+
+                if (importMapIndex < 0 ||
+                    importMapIndex >= meshPackage.ImportMap.Length)
+                {
+                    throw new InvalidDataException(
+                        "StaticMesh material import index is outside the package import map.");
+                }
+
+                var objectIndex =
+                    meshPackage
+                        .ImportMap[importMapIndex];
+
+                if (!objectIndex.IsPackageImport)
+                {
+                    continue;
+                }
+
+                var packageImport =
+                    objectIndex
+                        .AsPackageImportRef;
+
+                if (packageImport.ImportedPackageIndex >=
+                    importedPackageIds.Length)
+                {
+                    throw new InvalidDataException(
+                        "StaticMesh material imported-package index is outside the package store entry.");
+                }
+
+                var importedPackageId =
+                    importedPackageIds[
+                        packageImport
+                            .ImportedPackageIndex];
+
+                if (!targetReader
+                        .PackageIdIndex
+                        .TryGetValue(
+                            importedPackageId,
+                            out var importedFile) ||
+                    importedFile is not FIoStoreEntry importedEntry)
+                {
+                    throw new InvalidDataException(
+                        $"StaticMesh material package {importedPackageId} is not present in the mounted target IoStore container.");
+                }
+
+                if (!ReferenceEquals(
+                        importedEntry.IoStoreReader,
+                        targetReader))
+                {
+                    throw new InvalidDataException(
+                        "StaticMesh material package resolved outside the target IoStore container.");
+                }
+
+                materialChunkIds.Add(
+                    importedEntry.ChunkId);
+            }
+
+            if (materialChunkIds.Count > 0)
+            {
+                await WarmChunksAsync(
+                    targetReader,
+                    targetTocFile.FileName,
+                    materialChunkIds,
+                    files,
+                    BackingFor,
+                    targetKey,
+                    cancellationToken);
+            }
+
+            bool TryResolveImportedPackageId(
+                CUE4Parse.UE4.Objects.UObject.FPackageIndex reference,
+                out FPackageId importedPackageId)
+            {
+                importedPackageId = default;
+
+                if (!reference.IsImport || reference.Owner is not IoPackage ownerPackage)
+                    return false;
+
+                var importMapIndex = -reference.Index - 1;
+                if (importMapIndex < 0 || importMapIndex >= ownerPackage.ImportMap.Length)
+                    return false;
+
+                var objectIndex = ownerPackage.ImportMap[importMapIndex];
+                if (!objectIndex.IsPackageImport)
+                    return false;
+
+                var ownerPackageId = FPackageId.FromName(ownerPackage.Name);
+
+                CUE4Parse.UE4.IO.Objects.FFilePackageStoreEntry? ownerStoreEntry = null;
+
+                var ownerStoreIndex =
+                    Array.IndexOf(
+                        containerHeader.PackageIds,
+                        ownerPackageId);
+
+                if (ownerStoreIndex >= 0 &&
+                    ownerStoreIndex < containerHeader.StoreEntries.Length)
+                {
+                    ownerStoreEntry =
+                        containerHeader.StoreEntries[
+                            ownerStoreIndex];
+                }
+                else
+                {
+                    var optionalStoreIndex =
+                        Array.IndexOf(
+                            containerHeader.OptionalSegmentPackageIds,
+                            ownerPackageId);
+
+                    if (optionalStoreIndex >= 0 &&
+                        optionalStoreIndex < containerHeader.OptionalSegmentStoreEntries.Length)
+                    {
+                        ownerStoreEntry =
+                            containerHeader.OptionalSegmentStoreEntries[
+                                optionalStoreIndex];
+                    }
+                }
+
+                if (ownerStoreEntry is null)
+                    return false;
+
+                var packageImport =
+                    objectIndex
+                        .AsPackageImportRef;
+
+                var ownerImports =
+                    ownerStoreEntry
+                        .ImportedPackages;
+
+                if (packageImport.ImportedPackageIndex >= ownerImports.Length)
+                    return false;
+
+                importedPackageId =
+                    ownerImports[
+                        packageImport
+                            .ImportedPackageIndex];
+
+                return true;
+            }
+
+            string? ResolveReferencePackageId(
+                CUE4Parse.UE4.Objects.UObject.FPackageIndex reference)
+            {
+                return TryResolveImportedPackageId(
+                    reference,
+                    out var importedPackageId)
+                    ? importedPackageId.id.ToString("x16")
+                    : null;
+            }
+
+            string? ResolveReferencePath(CUE4Parse.UE4.Objects.UObject.FPackageIndex reference)
+            {
+                var direct = reference.ResolvedObject?.GetPathName() ?? string.Empty;
+                if (!string.IsNullOrWhiteSpace(direct))
+                    return direct;
+
+                if (!TryResolveImportedPackageId(reference, out var importedPackageId))
+                    return null;
+
+                if (!targetReader.PackageIdIndex.TryGetValue(importedPackageId, out var importedFile) ||
+                    importedFile is not FIoStoreEntry importedEntry)
+                    return null;
+
+                if (!ReferenceEquals(importedEntry.IoStoreReader, targetReader))
+                    return null;
+
+                var resolved = NormalizeAssetPath(importedEntry.Path);
+                return string.IsNullOrWhiteSpace(resolved) ? null : resolved;
+            }
+
+            BrowserMeshOutput.Emit(
+                mesh,
+                canonicalPath,
+                cancellationToken,
+                ResolveReferencePath,
+                ResolveReferencePackageId);
+            return;
+        }
 
         if (rootObject is not UTexture2D texture)
         {
