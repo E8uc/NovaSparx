@@ -247,6 +247,7 @@ foreach (
 {
     if (
         !entry.IsPackageData ||
+        entry.IsOptionalPackage ||
         !(
             entry.Path.EndsWith(
                 ".uasset",
