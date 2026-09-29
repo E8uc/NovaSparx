@@ -1,11 +1,11 @@
 {
   "schema": "novasparx.asset-locations.v1",
-  "builtAt": "2026-09-28T13:38:49.2765315+00:00",
+  "builtAt": "2026-09-29T06:13:26.0980718+00:00",
   "fortniteVersion": "\u002B\u002BFortnite\u002BRelease-42.20-CL-58011042-Windows",
   "hash": "fnv1a32-low-byte",
-  "entries": 2098990,
-  "containers": 87,
+  "entries": 1790995,
+  "containers": 40,
   "shards": 256,
-  "bytes": 42590341,
+  "bytes": 36163523,
   "path": "{shard}.json.gz"
 }
