@@ -234,6 +234,13 @@ internal static class BrowserTextureRuntime
                 manifest,
                 cleanToc);
 
+        var versions =
+            new VersionContainer(
+                EGame.GAME_UE6_0,
+                optionOverrides: resolveMesh
+                    ? new Dictionary<string, bool> { ["StaticMesh.KeepMobileMinLODSettingOnDesktop"] = true }
+                    : null);
+
         var globalToc =
             await ReadFileAsync(
                 globalTocFile
@@ -242,20 +249,26 @@ internal static class BrowserTextureRuntime
                 "global.utoc",
                 cancellationToken);
 
-        var targetToc =
-            await ReadFileAsync(
-                targetTocFile
-                    .GetStream(),
-                MaxTocBytes,
-                targetTocFile.FileName,
-                cancellationToken);
+        var targetTocStream =
+            targetTocFile
+                .GetStream();
 
-        var versions =
-            new VersionContainer(
-                EGame.GAME_UE6_0,
-                optionOverrides: resolveMesh
-                    ? new Dictionary<string, bool> { ["StaticMesh.KeepMobileMinLODSettingOnDesktop"] = true }
-                    : null);
+        var sparseTargetToc =
+            targetTocStream.Length >
+            MaxTocBytes;
+
+        var targetToc =
+            sparseTargetToc
+                ? await ReadTocStructureAsync(
+                    targetTocStream,
+                    targetTocFile.FileName,
+                    versions,
+                    cancellationToken)
+                : await ReadFileAsync(
+                    targetTocStream,
+                    MaxTocBytes,
+                    targetTocFile.FileName,
+                    cancellationToken);
 
         var sparse =
             new Dictionary<
@@ -318,22 +331,38 @@ internal static class BrowserTextureRuntime
                 versions,
                 StringComparer.OrdinalIgnoreCase);
 
-        provider.RegisterVfs(
-            new FByteArchive(
-                targetTocFile.FileName,
-                targetToc,
-                versions),
-            null,
-            OpenSparse);
+        IoStoreReader targetReader;
 
-        var targetReader =
-            provider.GetArchive(
-                Path.GetFileName(
-                    targetTocFile.FileName),
-                StringComparison.OrdinalIgnoreCase)
-            as IoStoreReader
-            ?? throw new InvalidDataException(
-                "The target IoStore reader was not registered.");
+        if (sparseTargetToc)
+        {
+            targetReader =
+                new IoStoreReader(
+                    new FByteArchive(
+                        targetTocFile.FileName,
+                        targetToc,
+                        versions),
+                    OpenSparse,
+                    EIoStoreTocReadOptions.Default);
+        }
+        else
+        {
+            provider.RegisterVfs(
+                new FByteArchive(
+                    targetTocFile.FileName,
+                    targetToc,
+                    versions),
+                null,
+                OpenSparse);
+
+            targetReader =
+                provider.GetArchive(
+                    Path.GetFileName(
+                        targetTocFile.FileName),
+                    StringComparison.OrdinalIgnoreCase)
+                as IoStoreReader
+                ?? throw new InvalidDataException(
+                    "The target IoStore reader was not registered.");
+        }
 
         targetReader.CustomEncryption =
             BrowserIoStoreDecrypt;
@@ -343,71 +372,113 @@ internal static class BrowserTextureRuntime
                 targetReader,
                 keys);
 
-        if (targetReader.IsEncrypted)
+        if (targetReader.IsEncrypted &&
+            targetKey is null)
         {
-            if (targetKey is null)
-            {
-                throw new InvalidDataException(
-                    $"No live AES key matched target container GUID {targetReader.EncryptionKeyGuid}.");
-            }
+            throw new InvalidDataException(
+                $"No live AES key matched target container GUID {targetReader.EncryptionKeyGuid}.");
+        }
 
-            var mounted =
-                await provider
-                    .SubmitKeyAsync(
-                        targetReader
-                            .EncryptionKeyGuid,
-                        targetKey);
+        FIoStoreEntry targetEntry;
+        string canonicalPath;
 
-            if (mounted < 1)
-            {
-                throw new InvalidDataException(
-                    "The target IoStore directory index did not mount.");
-            }
+        if (sparseTargetToc)
+        {
+            targetReader.AesKey =
+                targetKey;
+
+            targetEntry =
+                ResolvePackageEntry(
+                    targetReader,
+                    cleanPath);
+
+            canonicalPath =
+                cleanPath;
+
+            provider.Files.AddFiles(
+                new Dictionary<
+                    string,
+                    CUE4Parse.FileProvider.Objects.GameFile>(
+                        StringComparer.OrdinalIgnoreCase)
+                {
+                    [canonicalPath] =
+                        targetEntry
+                });
         }
         else
         {
-            var mounted =
-                await provider
-                    .MountAsync();
+            if (targetReader.IsEncrypted)
+            {
+                var mounted =
+                    await provider
+                        .SubmitKeyAsync(
+                            targetReader
+                                .EncryptionKeyGuid,
+                            targetKey!);
 
-            if (mounted < 1)
+                if (mounted < 1)
+                {
+                    throw new InvalidDataException(
+                        "The target IoStore directory index did not mount.");
+                }
+            }
+            else
+            {
+                var mounted =
+                    await provider
+                        .MountAsync();
+
+                if (mounted < 1)
+                {
+                    throw new InvalidDataException(
+                        "The target IoStore directory index did not mount.");
+                }
+            }
+
+            cancellationToken
+                .ThrowIfCancellationRequested();
+
+            var targetMatches =
+                provider.Files.Values
+                    .OfType<FIoStoreEntry>()
+                    .Where(
+                        file =>
+                            file.IsPackageData &&
+                            ReferenceEquals(
+                                file.IoStoreReader,
+                                targetReader) &&
+                            NormalizeAssetPath(
+                                    file.Path)
+                                .Equals(
+                                    cleanPath,
+                                    StringComparison.OrdinalIgnoreCase))
+                    .ToArray();
+
+            if (targetMatches.Length != 1)
             {
                 throw new InvalidDataException(
-                    "The target IoStore directory index did not mount.");
+                    $"Expected exactly one package-data IoStore entry for {cleanPath} in {targetReader.Name}; found {targetMatches.Length}.");
+            }
+
+            targetEntry =
+                targetMatches[0];
+
+            canonicalPath =
+                NormalizeAssetPath(
+                    targetEntry.Path);
+
+            var deterministicEntry =
+                ResolvePackageEntry(
+                    targetReader,
+                    cleanPath);
+
+            if (deterministicEntry.ChunkId !=
+                targetEntry.ChunkId)
+            {
+                throw new InvalidDataException(
+                    "Deterministic package-ID resolution disagrees with the mounted IoStore directory.");
             }
         }
-
-        cancellationToken
-            .ThrowIfCancellationRequested();
-
-        var targetMatches =
-            provider.Files.Values
-                .OfType<FIoStoreEntry>()
-                .Where(
-                    file =>
-                        file.IsPackageData &&
-                        ReferenceEquals(
-                            file.IoStoreReader,
-                            targetReader) &&
-                        NormalizeAssetPath(
-                                file.Path)
-                            .Equals(
-                                cleanPath,
-                                StringComparison.OrdinalIgnoreCase))
-                .ToArray();
-
-        if (targetMatches.Length != 1)
-        {
-            throw new InvalidDataException(
-                $"Expected exactly one package-data IoStore entry for {cleanPath} in {targetReader.Name}; found {targetMatches.Length}.");
-        }
-
-        var targetEntry =
-            targetMatches[0];
-
-        var canonicalPath =
-            NormalizeAssetPath(
-                targetEntry.Path);
 
         var targetChunkIds =
             targetReader.TocResource
