@@ -86,6 +86,13 @@ if (texturePathArgument is not null)
             args,
             "--resolve-texture-aes-api=");
 
+    var meshPackageId =
+        resolveMesh
+            ? RequiredArgument(
+                args,
+                "--resolve-texture-package-id=")
+            : null;
+
     var maxSizeArgument =
         args.FirstOrDefault(
             argument =>
@@ -121,7 +128,8 @@ if (texturePathArgument is not null)
         aesApiUrl,
         maxPreviewSize,
         timeout.Token,
-        resolveMesh);
+        resolveMesh,
+        meshPackageId);
 
     return 0;
 }
