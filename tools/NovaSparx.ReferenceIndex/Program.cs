@@ -8,6 +8,7 @@ using CUE4Parse.UE4.IO;
 using CUE4Parse.UE4.IO.Objects;
 using CUE4Parse.UE4.Versions;
 using Microsoft.Extensions.Logging.Abstractions;
+using EpicManifestParser.UE;
 using NovaSparx.Backend;
 
 var versionOnly =
@@ -124,6 +125,12 @@ await provider.RegisterManifestAsync(
     "Fortnite",
     timeout.Token);
 
+FBuildPatchAppManifest? studioManifestForBrowser =
+    null;
+
+string? studioVersionForBrowser =
+    null;
+
 try
 {
     var studio =
@@ -139,6 +146,12 @@ try
 
         Console.WriteLine(
             $"Registering Fortnite_Studio archives for {studioVersion}...");
+
+        studioManifestForBrowser =
+            studioManifest;
+
+        studioVersionForBrowser =
+            studioVersion;
 
         await provider.RegisterManifestAsync(
             studioManifest,
@@ -210,6 +223,11 @@ var locationOutputDirectory =
         generatedRoot,
         "location-index");
 
+var studioLocationOutputDirectory =
+    Path.Combine(
+        generatedRoot,
+        "studio-location-index");
+
 var assetListOutputDirectory =
     Path.Combine(
         generatedRoot,
@@ -237,6 +255,16 @@ var packageIdLocations =
             StringComparer.Ordinal);
 
 var locationContainers =
+    new HashSet<string>(
+        StringComparer.OrdinalIgnoreCase);
+
+var studioPackageLocations =
+    new SortedDictionary<
+        string,
+        string>(
+            StringComparer.Ordinal);
+
+var studioLocationContainers =
     new HashSet<string>(
         StringComparer.OrdinalIgnoreCase);
 
@@ -301,6 +329,56 @@ if (browserReaders.Length == 0)
     throw new InvalidDataException(
         "No mounted IoStore reader matched the live Fortnite BuildPatch manifest.");
 }
+
+var studioBuildPatchTocNames =
+    studioManifestForBrowser is null
+        ? new HashSet<string>(
+            StringComparer.OrdinalIgnoreCase)
+        : studioManifestForBrowser.Files
+            .Select(
+                file =>
+                    Path.GetFileName(
+                        file.FileName
+                            .Replace('\\', '/')))
+            .Where(
+                name =>
+                    !string.IsNullOrWhiteSpace(
+                        name) &&
+                    name.EndsWith(
+                        ".utoc",
+                        StringComparison.OrdinalIgnoreCase) &&
+                    !liveBuildPatchTocNames.Contains(
+                        name))
+            .GroupBy(
+                name =>
+                    name,
+                StringComparer.OrdinalIgnoreCase)
+            .Where(
+                group =>
+                    group.Count() == 1)
+            .Select(
+                group =>
+                    group.Key)
+            .ToHashSet(
+                StringComparer.OrdinalIgnoreCase);
+
+var studioBrowserReaders =
+    provider.MountedVfs
+        .OfType<IoStoreReader>()
+        .Where(
+            reader =>
+                studioBuildPatchTocNames.Contains(
+                    Path.GetFileName(
+                        reader.Path
+                            .Replace('\\', '/'))))
+        .OrderByDescending(
+            reader =>
+                reader.ReadOrder)
+        .ThenBy(
+            reader =>
+                reader.Path,
+            StringComparer.OrdinalIgnoreCase)
+        .ToArray();
 
 // Keep the canonical asset list broad; it is metadata-only and may include
 // mounted sources that the browser byte transport intentionally does not use.
@@ -436,8 +514,65 @@ if (
         "Browser location index contains a TOC outside the live Fortnite BuildPatch manifest.");
 }
 
+foreach (
+    var reader in studioBrowserReaders)
+{
+    var tocPath =
+        reader.Path
+            .Replace('\\', '/')
+            .TrimStart('/');
+
+    foreach (
+        var entry in reader.Files
+            .Values
+            .OfType<FIoStoreEntry>())
+    {
+        if (
+            !entry.IsPackageData ||
+            !(
+                entry.Path.EndsWith(
+                    ".uasset",
+                    StringComparison.OrdinalIgnoreCase) ||
+                entry.Path.EndsWith(
+                    ".umap",
+                    StringComparison.OrdinalIgnoreCase)
+            )
+        )
+        {
+            continue;
+        }
+
+        var path =
+            entry.Path
+                .Replace('\\', '/')
+                .TrimStart('/')
+                .ToLowerInvariant();
+
+        if (
+            string.IsNullOrWhiteSpace(
+                path) ||
+            packageLocations.ContainsKey(
+                path) ||
+            studioPackageLocations.ContainsKey(
+                path))
+        {
+            continue;
+        }
+
+        studioPackageLocations[
+            path] =
+                tocPath;
+
+        studioLocationContainers.Add(
+            tocPath);
+    }
+}
+
 Console.WriteLine(
-    $"Browser-routable IoStore containers: {locationContainers.Count} of {browserReaders.Length} mounted BuildPatch readers.");
+    $"Browser-routable core IoStore containers: {locationContainers.Count} of {browserReaders.Length} mounted BuildPatch readers.");
+
+Console.WriteLine(
+    $"Browser-routable Fortnite_Studio-only containers: {studioLocationContainers.Count} of {studioBrowserReaders.Length}.");
 
 static byte LocationShard(
     string value)
@@ -1039,6 +1174,18 @@ var locationStats =
 
 Console.WriteLine(
     $"ASSET_LOCATION_INDEX|packages={locationStats.Entries}|containers={locationContainers.Count}|shards={locationStats.Shards}|bytes={locationStats.Bytes}");
+
+var studioLocationStats =
+    await WriteLocationIndexAsync(
+        studioLocationOutputDirectory,
+        studioPackageLocations,
+        studioVersionForBrowser ??
+            version,
+        studioLocationContainers.Count,
+        timeout.Token);
+
+Console.WriteLine(
+    $"STUDIO_ASSET_LOCATION_INDEX|packages={studioLocationStats.Entries}|containers={studioLocationContainers.Count}|shards={studioLocationStats.Shards}|bytes={studioLocationStats.Bytes}");
 
 var packageIdStats =
     await WritePackageIdIndexAsync(

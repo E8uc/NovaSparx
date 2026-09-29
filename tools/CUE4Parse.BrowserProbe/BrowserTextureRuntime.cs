@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Diagnostics.CodeAnalysis;
 using System.IO.Compression;
 using System.Text.Json;
@@ -10,6 +11,7 @@ using CUE4Parse.UE4.Assets.Exports.Material;
 using CUE4Parse.UE4.Assets.Exports.Material.Parameters;
 using CUE4Parse.UE4.IO;
 using CUE4Parse.UE4.IO.Objects;
+using CUE4Parse.UE4.Objects.Core.Misc;
 using CUE4Parse.UE4.Readers;
 using CUE4Parse.UE4.Versions;
 using CUE4Parse.UE4.VirtualFileSystem;
@@ -24,7 +26,7 @@ internal static class BrowserTextureRuntime
     private const int MaxAesBytes = 2 * 1024 * 1024;
     private const int MaxMappingsBytes = 32 * 1024 * 1024;
     private const int MaxMappingsExpandedBytes = 48 * 1024 * 1024;
-    private const int MaxTocBytes = 16 * 1024 * 1024;
+    private const int MaxTocBytes = 32 * 1024 * 1024;
     private const int MaxBlockBytes = 4 * 1024 * 1024;
     private const long MaxSparseBytes = 64L * 1024 * 1024;
     private const int DefaultPreviewSize = 1024;
@@ -2200,8 +2202,54 @@ internal static class BrowserTextureRuntime
                 if (header.ContainerFlags.HasFlag(
                         EIoContainerFlags.Signed))
                 {
+                    // Match FIoStoreTocResource exactly. The signed section
+                    // starts with a runtime hashSize value, followed by the TOC
+                    // signature, block signature and one FSHAHash per
+                    // compression block. Do not assume hashSize is constant.
+                    if (
+                        required >
+                            input.Length -
+                            sizeof(int))
+                    {
+                        throw new InvalidDataException(
+                            $"{name} signed TOC prefix ends before hashSize.");
+                    }
+
+                    input.Position =
+                        required;
+
+                    var hashSizeBytes =
+                        new byte[
+                            sizeof(int)];
+
+                    await input.ReadExactlyAsync(
+                        hashSizeBytes.AsMemory(),
+                        cancellationToken);
+
+                    var signatureHashSize =
+                        BinaryPrimitives
+                            .ReadInt32LittleEndian(
+                                hashSizeBytes);
+
+                    if (
+                        signatureHashSize <= 0 ||
+                        signatureHashSize >
+                            1024 * 1024)
+                    {
+                        throw new InvalidDataException(
+                            $"{name} uses invalid signed TOC hash size {signatureHashSize}.");
+                    }
+
                     required +=
                         sizeof(int);
+
+                    required +=
+                        (long)signatureHashSize *
+                        2;
+
+                    required +=
+                        (long)CUE4Parse.UE4.Objects.Core.Misc.FSHAHash.SIZE *
+                        header.TocCompressedBlockEntryCount;
                 }
             }
 
@@ -2231,6 +2279,9 @@ internal static class BrowserTextureRuntime
             if (output.Length >
                 headerBytes.Length)
             {
+                input.Position =
+                    headerBytes.Length;
+
                 await input.ReadExactlyAsync(
                     output.AsMemory(
                         headerBytes.Length),
