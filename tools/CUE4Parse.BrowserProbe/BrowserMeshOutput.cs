@@ -27,7 +27,8 @@ internal static partial class BrowserMeshOutput
         string path,
         CancellationToken token,
         Func<FPackageIndex, string?>? resolveReferencePath = null,
-        Func<FPackageIndex, string?>? resolveReferencePackageId = null)
+        Func<FPackageIndex, string?>? resolveReferencePackageId = null,
+        bool includeMaterialMetadata = true)
     {
         var lods = mesh.RenderData?.LODs ?? throw new InvalidDataException("Mesh has no render data");
         var lodIndex = Array.FindIndex(lods, lod => !lod.SkipLod && lod.PositionVertexBuffer!.Verts.Length > 0);
@@ -55,6 +56,15 @@ internal static partial class BrowserMeshOutput
             .Select((material, slotIndex) =>
             {
                 token.ThrowIfCancellationRequested();
+
+                if (!includeMaterialMetadata)
+                {
+                    return new MaterialMetadata(
+                        "unresolved",
+                        [],
+                        [],
+                        []);
+                }
 
                 if (material is null)
                     throw new InvalidDataException($"Mesh material slot {slotIndex} is null.");
