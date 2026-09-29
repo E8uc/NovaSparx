@@ -717,24 +717,13 @@ internal static class BrowserTextureRuntime
                         packageImport
                             .ImportedPackageIndex];
 
-                if (!targetReader
-                        .PackageIdIndex
-                        .TryGetValue(
-                            importedPackageId,
-                            out var importedFile) ||
-                    importedFile is not FIoStoreEntry importedEntry)
-                {
-                    throw new InvalidDataException(
-                        $"StaticMesh material package {importedPackageId} is not present in the mounted target IoStore container.");
-                }
-
-                if (!ReferenceEquals(
-                        importedEntry.IoStoreReader,
-                        targetReader))
-                {
-                    throw new InvalidDataException(
-                        "StaticMesh material package resolved outside the target IoStore container.");
-                }
+                var importedEntry =
+                    ResolvePackageEntryById(
+                        provider,
+                        targetReader,
+                        importedPackageId)
+                    ?? throw new InvalidDataException(
+                        $"StaticMesh material package {importedPackageId} is not present in the target IoStore TOC.");
 
                 materialChunkIds.Add(
                     importedEntry.ChunkId);
@@ -842,15 +831,28 @@ internal static class BrowserTextureRuntime
                 if (!TryResolveImportedPackageId(reference, out var importedPackageId))
                     return null;
 
-                if (!targetReader.PackageIdIndex.TryGetValue(importedPackageId, out var importedFile) ||
-                    importedFile is not FIoStoreEntry importedEntry)
-                    return null;
+                var importedEntry =
+                    ResolvePackageEntryById(
+                        provider,
+                        targetReader,
+                        importedPackageId);
 
-                if (!ReferenceEquals(importedEntry.IoStoreReader, targetReader))
+                if (importedEntry is null ||
+                    importedEntry.Path.StartsWith(
+                        "NonIndexed/",
+                        StringComparison.OrdinalIgnoreCase))
+                {
                     return null;
+                }
 
-                var resolved = NormalizeAssetPath(importedEntry.Path);
-                return string.IsNullOrWhiteSpace(resolved) ? null : resolved;
+                var resolved =
+                    NormalizeAssetPath(
+                        importedEntry.Path);
+
+                return string.IsNullOrWhiteSpace(
+                    resolved)
+                    ? null
+                    : resolved;
             }
 
             BrowserMeshOutput.Emit(
@@ -2086,6 +2088,366 @@ internal static class BrowserTextureRuntime
             return output
                 .ToArray();
         }
+    }
+
+    private static async Task<byte[]>
+        ReadTocStructureAsync(
+            Stream input,
+            string name,
+            VersionContainer versions,
+            CancellationToken cancellationToken)
+    {
+        using (input)
+        {
+            if (input.Length <
+                FIoStoreTocHeader.SIZE)
+            {
+                throw new InvalidDataException(
+                    $"{name} is smaller than an IoStore TOC header.");
+            }
+
+            var headerBytes =
+                new byte[
+                    FIoStoreTocHeader.SIZE];
+
+            await input.ReadExactlyAsync(
+                headerBytes.AsMemory(),
+                cancellationToken);
+
+            using var headerArchive =
+                new FByteArchive(
+                    name,
+                    headerBytes,
+                    versions);
+
+            var header =
+                new FIoStoreTocHeader(
+                    headerArchive);
+
+            if (header.TocHeaderSize !=
+                FIoStoreTocHeader.SIZE)
+            {
+                throw new InvalidDataException(
+                    $"{name} uses unsupported IoStore header size {header.TocHeaderSize}.");
+            }
+
+            if (header.TocCompressedBlockEntrySize !=
+                FIoStoreTocCompressedBlockEntry.SIZE)
+            {
+                throw new InvalidDataException(
+                    $"{name} uses unsupported IoStore compression-block entry size {header.TocCompressedBlockEntrySize}.");
+            }
+
+            long required =
+                FIoStoreTocHeader.SIZE;
+
+            checked
+            {
+                required +=
+                    (long)header.TocEntryCount *
+                    12;
+
+                required +=
+                    (long)header.TocEntryCount *
+                    10;
+
+                if (header.Version >=
+                    EIoStoreTocVersion.PerfectHashWithOverflow)
+                {
+                    required +=
+                        (long)header.TocChunkPerfectHashSeedsCount *
+                        sizeof(int);
+
+                    required +=
+                        (long)header.TocChunksWithoutPerfectHashCount *
+                        sizeof(int);
+                }
+                else if (header.Version >=
+                    EIoStoreTocVersion.PerfectHash)
+                {
+                    required +=
+                        (long)header.TocChunkPerfectHashSeedsCount *
+                        sizeof(int);
+                }
+
+                required +=
+                    (long)header.TocCompressedBlockEntryCount *
+                    FIoStoreTocCompressedBlockEntry.SIZE;
+
+                required +=
+                    (long)header.EncryptionIVCount *
+                    FIoStoreEncryptionIV.Size;
+
+                required +=
+                    (long)header.CompressionMethodNameCount *
+                    header.CompressionMethodNameLength;
+
+                if (header.ContainerFlags.HasFlag(
+                        EIoContainerFlags.Signed))
+                {
+                    required +=
+                        sizeof(int);
+                }
+            }
+
+            if (required <
+                    FIoStoreTocHeader.SIZE ||
+                required >
+                    MaxTocBytes ||
+                required >
+                    input.Length)
+            {
+                throw new InvalidDataException(
+                    $"{name} structural TOC prefix is outside the browser budget: {required} bytes.");
+            }
+
+            var output =
+                new byte[
+                    checked(
+                        (int)required)];
+
+            Buffer.BlockCopy(
+                headerBytes,
+                0,
+                output,
+                0,
+                headerBytes.Length);
+
+            if (output.Length >
+                headerBytes.Length)
+            {
+                await input.ReadExactlyAsync(
+                    output.AsMemory(
+                        headerBytes.Length),
+                    cancellationToken);
+            }
+
+            return output;
+        }
+    }
+
+    private static FIoStoreEntry
+        ResolvePackageEntry(
+            IoStoreReader reader,
+            string assetPath)
+    {
+        foreach (
+            var packageName in
+            PackageNameCandidates(
+                assetPath))
+        {
+            var packageId =
+                FPackageId.FromName(
+                    packageName);
+
+            var index =
+                FindPackageEntryIndex(
+                    reader,
+                    packageId);
+
+            if (index >= 0)
+            {
+                return new FIoStoreEntry(
+                    reader,
+                    NormalizeAssetPath(
+                        assetPath),
+                    checked(
+                        (uint)index));
+            }
+        }
+
+        throw new KeyNotFoundException(
+            $"The exact package chunk for {assetPath} was not found in {reader.Name}.");
+    }
+
+    private static FIoStoreEntry?
+        ResolvePackageEntryById(
+            StreamedFileProvider provider,
+            IoStoreReader reader,
+            FPackageId packageId)
+    {
+        if (provider.Files.ById.TryGetValue(
+                packageId,
+                out var existing) &&
+            existing is FIoStoreEntry
+                existingEntry &&
+            ReferenceEquals(
+                existingEntry.IoStoreReader,
+                reader))
+        {
+            return existingEntry;
+        }
+
+        var index =
+            FindPackageEntryIndex(
+                reader,
+                packageId);
+
+        if (index < 0)
+            return null;
+
+        var entry =
+            new FIoStoreEntry(
+                reader,
+                checked(
+                    (uint)index));
+
+        provider.Files.AddFiles(
+            new Dictionary<
+                string,
+                CUE4Parse.FileProvider.Objects.GameFile>(
+                    StringComparer.OrdinalIgnoreCase)
+            {
+                [entry.Path] =
+                    entry
+            });
+
+        return entry;
+    }
+
+    private static int
+        FindPackageEntryIndex(
+            IoStoreReader reader,
+            FPackageId packageId)
+    {
+        var chunks =
+            reader.TocResource
+                .ChunkIds;
+
+        for (
+            var index = 0;
+            index <
+                chunks.Length;
+            index++)
+        {
+            ref readonly var chunk =
+                ref chunks[index];
+
+            if (chunk.ChunkId ==
+                    packageId.id &&
+                chunk.ChunkType ==
+                    (byte)EIoChunkType5
+                        .ExportBundleData &&
+                chunk._chunkIndex == 0)
+            {
+                return index;
+            }
+        }
+
+        return -1;
+    }
+
+    private static string[]
+        PackageNameCandidates(
+            string assetPath)
+    {
+        var normalized =
+            NormalizeAssetPath(
+                assetPath);
+
+        var withoutExtension =
+            normalized.EndsWith(
+                ".uasset",
+                StringComparison.OrdinalIgnoreCase)
+                ? normalized[..^7]
+                : normalized;
+
+        var values =
+            new HashSet<string>(
+                StringComparer.OrdinalIgnoreCase)
+            {
+                withoutExtension,
+                "/" +
+                withoutExtension
+            };
+
+        const string gameContent =
+            "FortniteGame/Content/";
+
+        if (withoutExtension.StartsWith(
+                gameContent,
+                StringComparison.OrdinalIgnoreCase))
+        {
+            values.Add(
+                "/Game/" +
+                withoutExtension[
+                    gameContent.Length..]);
+        }
+
+        const string engineContent =
+            "Engine/Content/";
+
+        if (withoutExtension.StartsWith(
+                engineContent,
+                StringComparison.OrdinalIgnoreCase))
+        {
+            values.Add(
+                "/Engine/" +
+                withoutExtension[
+                    engineContent.Length..]);
+        }
+
+        const string fortniteEngineContent =
+            "FortniteGame/Engine/Content/";
+
+        if (withoutExtension.StartsWith(
+                fortniteEngineContent,
+                StringComparison.OrdinalIgnoreCase))
+        {
+            values.Add(
+                "/Engine/" +
+                withoutExtension[
+                    fortniteEngineContent.Length..]);
+        }
+
+        const string contentMarker =
+            "/Content/";
+
+        var marker =
+            withoutExtension.LastIndexOf(
+                contentMarker,
+                StringComparison.OrdinalIgnoreCase);
+
+        if (marker > 0)
+        {
+            var prefix =
+                withoutExtension[
+                    ..marker];
+
+            var mountSeparator =
+                prefix.LastIndexOf(
+                    '/');
+
+            if (mountSeparator >= 0 &&
+                mountSeparator <
+                    prefix.Length -
+                    1)
+            {
+                var mount =
+                    prefix[
+                        (mountSeparator + 1)..];
+
+                var relative =
+                    withoutExtension[
+                        (marker +
+                         contentMarker.Length)..];
+
+                if (!string.IsNullOrWhiteSpace(
+                        mount) &&
+                    !string.IsNullOrWhiteSpace(
+                        relative))
+                {
+                    values.Add(
+                        "/" +
+                        mount +
+                        "/" +
+                        relative);
+                }
+            }
+        }
+
+        return values
+            .ToArray();
     }
 
     private static int Align16(
