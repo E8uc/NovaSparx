@@ -240,6 +240,70 @@ var locationContainers =
     new HashSet<string>(
         StringComparer.OrdinalIgnoreCase);
 
+// The browser runtime reads IoStore bytes from the exact Fortnite
+// Live-Windows BuildPatch manifest. Keep its routing indices limited to
+// containers that manifest can actually serve. On-demand (.o.utoc /
+// *_OnDemand.utoc) and Fortnite_Studio readers may be mounted in the
+// desktop provider, but routing browser requests to them makes FindToc fail.
+var liveBuildPatchTocNames =
+    manifest.Files
+        .Select(
+            file =>
+                Path.GetFileName(
+                    file.FileName
+                        .Replace('\\', '/')))
+        .Where(
+            name =>
+                !string.IsNullOrWhiteSpace(
+                    name) &&
+                name.EndsWith(
+                    ".utoc",
+                    StringComparison.OrdinalIgnoreCase))
+        .GroupBy(
+            name =>
+                name,
+            StringComparer.OrdinalIgnoreCase)
+        .Where(
+            group =>
+                group.Count() == 1)
+        .Select(
+            group =>
+                group.Key)
+        .ToHashSet(
+            StringComparer.OrdinalIgnoreCase);
+
+if (liveBuildPatchTocNames.Count == 0)
+{
+    throw new InvalidDataException(
+        "The live Fortnite BuildPatch manifest exposed no unique IoStore TOCs.");
+}
+
+var browserReaders =
+    provider.MountedVfs
+        .OfType<IoStoreReader>()
+        .Where(
+            reader =>
+                liveBuildPatchTocNames.Contains(
+                    Path.GetFileName(
+                        reader.Path
+                            .Replace('\\', '/'))))
+        .OrderByDescending(
+            reader =>
+                reader.ReadOrder)
+        .ThenBy(
+            reader =>
+                reader.Path,
+            StringComparer.OrdinalIgnoreCase)
+        .ToArray();
+
+if (browserReaders.Length == 0)
+{
+    throw new InvalidDataException(
+        "No mounted IoStore reader matched the live Fortnite BuildPatch manifest.");
+}
+
+// Keep the canonical asset list broad; it is metadata-only and may include
+// mounted sources that the browser byte transport intentionally does not use.
 foreach (
     var entry in provider.Files
         .Values
@@ -265,70 +329,114 @@ foreach (
             .Replace('\\', '/')
             .TrimStart('/');
 
-    var path =
-        canonicalPath
-            .ToLowerInvariant();
-
-    var tocPath =
-        entry.IoStoreReader.Path
-            .Replace('\\', '/')
-            .TrimStart('/');
-
-    if (
-        string.IsNullOrWhiteSpace(path) ||
-        string.IsNullOrWhiteSpace(tocPath))
+    if (!string.IsNullOrWhiteSpace(
+            canonicalPath))
     {
-        continue;
+        canonicalAssetPaths.Add(
+            canonicalPath);
     }
-
-    packageLocations[path] =
-        tocPath;
-
-    canonicalAssetPaths.Add(
-        canonicalPath);
-
-    locationContainers.Add(
-        tocPath);
 }
 
+// Build browser routing from the compatible readers themselves rather than
+// provider.Files, because provider.Files can prefer an on-demand duplicate
+// with the same package path.
 foreach (
-    var pair in provider.FilesById)
+    var reader in browserReaders)
 {
-    if (
-        pair.Value is not FIoStoreEntry entry ||
-        !entry.IsPackageData ||
-        entry.IsOptionalPackage)
-    {
-        continue;
-    }
-
-    var canonicalPath =
-        entry.Path
-            .Replace('\\', '/')
-            .TrimStart('/');
-
     var tocPath =
-        entry.IoStoreReader.Path
+        reader.Path
             .Replace('\\', '/')
             .TrimStart('/');
 
-    if (
-        string.IsNullOrWhiteSpace(
-            canonicalPath) ||
-        string.IsNullOrWhiteSpace(
-            tocPath))
+    foreach (
+        var entry in reader.Files
+            .Values
+            .OfType<FIoStoreEntry>())
     {
-        continue;
-    }
+        if (
+            !entry.IsPackageData ||
+            !(
+                entry.Path.EndsWith(
+                    ".uasset",
+                    StringComparison.OrdinalIgnoreCase) ||
+                entry.Path.EndsWith(
+                    ".umap",
+                    StringComparison.OrdinalIgnoreCase)
+            )
+        )
+        {
+            continue;
+        }
 
-    packageIdLocations[
-        pair.Key.id
-            .ToString(
-                "x16")] =
-        canonicalPath +
-        "\t" +
-        tocPath;
+        var canonicalPath =
+            entry.Path
+                .Replace('\\', '/')
+                .TrimStart('/');
+
+        var path =
+            canonicalPath
+                .ToLowerInvariant();
+
+        if (
+            string.IsNullOrWhiteSpace(
+                path) ||
+            string.IsNullOrWhiteSpace(
+                tocPath))
+        {
+            continue;
+        }
+
+        // Readers are sorted by CUE4Parse read order, so keep the first
+        // transport-compatible package exactly as provider lookup would.
+        if (!packageLocations.ContainsKey(
+                path))
+        {
+            packageLocations[
+                path] =
+                tocPath;
+
+            locationContainers.Add(
+                tocPath);
+        }
+
+        if (
+            entry.IsOptionalPackage)
+        {
+            continue;
+        }
+
+        var packageId =
+            entry.ChunkId
+                .AsPackageId()
+                .id
+                .ToString(
+                    "x16");
+
+        if (!packageIdLocations.ContainsKey(
+                packageId))
+        {
+            packageIdLocations[
+                packageId] =
+                canonicalPath +
+                "\t" +
+                tocPath;
+        }
+    }
 }
+
+if (
+    packageLocations.Values.Any(
+        toc =>
+            !liveBuildPatchTocNames.Contains(
+                Path.GetFileName(
+                    toc))))
+{
+    throw new InvalidDataException(
+        "Browser location index contains a TOC outside the live Fortnite BuildPatch manifest.");
+}
+
+Console.WriteLine(
+    $"Browser-routable IoStore containers: {locationContainers.Count} of {browserReaders.Length} mounted BuildPatch readers.");
 
 static byte LocationShard(
     string value)
