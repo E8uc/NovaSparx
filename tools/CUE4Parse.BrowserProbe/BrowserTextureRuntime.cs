@@ -2248,7 +2248,7 @@ internal static class BrowserTextureRuntime
                         2;
 
                     required +=
-                        (long)FSHAHash.SIZE *
+                        (long)CUE4Parse.UE4.Objects.Core.Misc.FSHAHash.SIZE *
                         header.TocCompressedBlockEntryCount;
                 }
             }
