@@ -11,7 +11,6 @@ using CUE4Parse.UE4.Objects.UObject;
 using CUE4Parse.UE4.Readers;
 using CUE4Parse.UE4.Versions;
 using CUE4Parse_Conversion.Textures;
-using EpicManifestParser;
 using Microsoft.Extensions.Logging.Abstractions;
 using NovaSparx.Backend;
 
@@ -25,8 +24,15 @@ var scanStudioTocs =
         "--scan-large-tocs-studio",
         StringComparison.OrdinalIgnoreCase);
 
-FBuildPatchAppManifest manifest;
-string build;
+var live =
+    await sources.GetLiveManifestAsync(
+        timeout.Token);
+
+var manifest =
+    live.Manifest;
+
+var build =
+    live.Version;
 
 if (scanStudioTocs)
 {
@@ -42,13 +48,6 @@ if (scanStudioTocs)
     build =
         studio.Version;
 }
-else
-{
-    (manifest, build) =
-        await sources.GetLiveManifestAsync(
-            timeout.Token);
-}
-
 var keys = await sources.GetAesKeysAsync(timeout.Token);
 // Verified on Release-42.20-CL-58011042: cooked desktop retains minMobileLODIdx.
 // Without this field the LOD count is read as zero and Nanite starts 4100 bytes early.
