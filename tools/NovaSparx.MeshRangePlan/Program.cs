@@ -4,6 +4,7 @@ using CUE4Parse.FileProvider;
 using CUE4Parse.UE4.Assets;
 using CUE4Parse.UE4.Assets.Exports.StaticMesh;
 using CUE4Parse.UE4.IO;
+using CUE4Parse.UE4.IO.Objects;
 using CUE4Parse.UE4.Versions;
 using CUE4Parse.UE4.Readers;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -257,15 +258,32 @@ foreach (var candidate in
             new IoPackage(
                 archive,
                 null,
-                provider: provider);
+                (FArchive?) null,
+                (FArchive?) null,
+                provider);
 
         var objectName =
             Path.GetFileNameWithoutExtension(
                 entry.Path);
 
-        var root =
-            directPackage.GetExport(
+        var exportIndex =
+            directPackage.GetExportIndex(
                 objectName);
+
+        if (exportIndex < 0 ||
+            exportIndex >=
+                directPackage
+                    .ExportsLazy
+                    .Length)
+        {
+            continue;
+        }
+
+        var root =
+            directPackage
+                .ExportsLazy[
+                    exportIndex]
+                .Value;
 
         if (root is not UStaticMesh mesh)
             continue;
