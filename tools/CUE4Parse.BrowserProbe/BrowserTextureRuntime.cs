@@ -10,6 +10,7 @@ using CUE4Parse.UE4.Assets.Exports.Material;
 using CUE4Parse.UE4.Assets.Exports.Material.Parameters;
 using CUE4Parse.UE4.IO;
 using CUE4Parse.UE4.IO.Objects;
+using CUE4Parse.UE4.Objects.Core.Misc;
 using CUE4Parse.UE4.Readers;
 using CUE4Parse.UE4.Versions;
 using CUE4Parse.UE4.VirtualFileSystem;
@@ -2200,8 +2201,24 @@ internal static class BrowserTextureRuntime
                 if (header.ContainerFlags.HasFlag(
                         EIoContainerFlags.Signed))
                 {
+                    // CUE4Parse consumes the complete signed-TOC section before
+                    // the directory index: hashSize, TOC signature, block
+                    // signature, then one SHA hash per compression block.
+                    // Reading only the 4-byte hashSize made the sparse archive
+                    // end inside the signature table for signed Fortnite TOCs.
+                    const int signatureHashSize =
+                        FSHAHash.SIZE;
+
                     required +=
                         sizeof(int);
+
+                    required +=
+                        signatureHashSize *
+                        2L;
+
+                    required +=
+                        (long)FSHAHash.SIZE *
+                        header.TocCompressedBlockEntryCount;
                 }
             }
 
