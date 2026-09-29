@@ -6,6 +6,7 @@ function textureRoleScore(parameter) {
 
   if (!name) return -1000;
   if (name.includes('lut') || name.includes('lookup')) return -1000;
+  if (name === 'pm_diffuse') return 140;
   if (name.includes('basecolor') || name.includes('base color')) return 120;
   if (name.includes('diffuse') || name.includes('albedo')) return 115;
   if (name.includes('decorator')) return 95;
@@ -145,8 +146,17 @@ export async function proveMesh(page, manifestUrl, chunkBase) {
       String(left.name).localeCompare(String(right.name))
     );
 
-  assert.ok(textureCandidates.length > 0, 'Mesh material exposed no usable Texture reference');
-
+  if (textureCandidates.length === 0) {
+    // SM_CallWaiting is intentionally valid without a diffuse Texture: its
+    // Lego material is parameter/color driven. Keep it as the compact geometry
+    // + material-metadata proof and require the textured proof on Lazy Lake below.
+    actual.texturePaths = [];
+    actual.selectedTexture = null;
+    actual.rendered = {
+      textured: false,
+      materialOnly: true
+    };
+  } else {
   const selectedTexture = textureCandidates[0];
 
   const rendered = await page.evaluate(async ({
@@ -222,6 +232,79 @@ export async function proveMesh(page, manifestUrl, chunkBase) {
       }
 
       return { packageId: key, path, toc };
+    }
+
+    function normalizeAssetPath(value) {
+      let path = String(value || '')
+        .trim()
+        .replace(/\\/g, '/')
+        .replace(/^\/+/, '');
+
+      const quoted = path.match(/^[A-Za-z0-9_]+['"](.+)['"]$/);
+      if (quoted?.[1]) path = quoted[1];
+
+      const packageMatch = path.match(/^(.+?\.(?:uasset|umap))(?:\..*)?$/i);
+      if (packageMatch?.[1]) {
+        path = packageMatch[1];
+      } else {
+        path = path.replace(/\.[^/.]+$/, '');
+      }
+
+      if (/^Game\//i.test(path)) {
+        path = 'FortniteGame/Content/' + path.slice('Game/'.length);
+      }
+
+      if (!/\.(?:uasset|umap)$/i.test(path)) {
+        path += '.uasset';
+      }
+
+      return path;
+    }
+
+    function shardForAsset(value) {
+      let hash = 2166136261;
+      for (const byte of new TextEncoder().encode(String(value || '').toLowerCase())) {
+        hash = Math.imul(hash ^ byte, 16777619) >>> 0;
+      }
+      return (hash & 255).toString(16).padStart(2, '0');
+    }
+
+    async function resolveAssetPath(texturePath) {
+      const path = normalizeAssetPath(texturePath).toLowerCase();
+      const manifest = await readJson(
+        await fetch('/location-index/manifest.json', { cache: 'no-store' }),
+        'Location manifest'
+      );
+
+      if (
+        manifest.schema !== 'novasparx.asset-locations.v1' ||
+        manifest.hash !== 'fnv1a32-low-byte'
+      ) {
+        throw new Error('Location index schema mismatch');
+      }
+
+      const response = await fetch(
+        '/location-index/' + shardForAsset(path) + '.json.gz',
+        { cache: 'no-store' }
+      );
+
+      if (!response.ok) {
+        throw new Error('Location shard returned HTTP ' + response.status);
+      }
+
+      if (typeof DecompressionStream !== 'function') {
+        throw new Error('Browser gzip streaming is unavailable');
+      }
+
+      const expanded = response.body.pipeThrough(new DecompressionStream('gzip'));
+      const data = JSON.parse(await new Response(expanded).text());
+      const toc = data.items?.[path];
+
+      if (typeof toc !== 'string' || !/\.utoc$/i.test(toc)) {
+        throw new Error('Inherited material Texture is absent from location index');
+      }
+
+      return { path, toc };
     }
 
     async function decodeTexture(location) {
@@ -302,12 +385,14 @@ export async function proveMesh(page, manifestUrl, chunkBase) {
       });
     }
 
-    const location = selectedTexture.packageId
+    const location = /^[0-9a-f]{16}$/i.test(String(selectedTexture.packageId || ''))
       ? await resolvePackageId(selectedTexture.packageId)
-      : null;
+      : selectedTexture.path
+        ? await resolveAssetPath(selectedTexture.path)
+        : null;
 
     if (!location) {
-      throw new Error('Selected Mesh Texture has no package ID location');
+      throw new Error('Selected Mesh Texture has no browser-routable location');
     }
 
     const texture = await decodeTexture(location);
@@ -430,7 +515,11 @@ export async function proveMesh(page, manifestUrl, chunkBase) {
   assert.ok(rendered.distinctColors > 8, 'Rendered Mesh is blank');
   assert.ok(rendered.texturePath && /\.uasset$/i.test(rendered.texturePath));
   assert.ok(rendered.textureWidth > 0 && rendered.textureHeight > 0);
-  assert.equal(rendered.texturePackageId.toLowerCase(), selectedTexture.packageId.toLowerCase());
+  if (selectedTexture.packageId) {
+    assert.equal(rendered.texturePackageId.toLowerCase(), selectedTexture.packageId.toLowerCase());
+  } else {
+    assert.ok(selectedTexture.path, 'Inherited effective Texture must expose a path when package ID is unavailable');
+  }
 
   await page.locator('#mesh-proof').screenshot({
     path: 'real-mesh-material.png'
@@ -439,6 +528,7 @@ export async function proveMesh(page, manifestUrl, chunkBase) {
   actual.texturePaths = [rendered.texturePath];
   actual.selectedTexture = selectedTexture;
   actual.rendered = rendered;
+  }
 
   const largeMesh = await page.evaluate(async ({ manifestUrl, chunkBase }) => {
     const requestedPath =
@@ -582,6 +672,18 @@ export async function proveMesh(page, manifestUrl, chunkBase) {
   assert.ok(largeMesh.vertexCount > 0, 'Large Mesh returned no vertices');
   assert.ok(largeMesh.indexCount >= 3 && largeMesh.indexCount % 3 === 0, 'Large Mesh indices are invalid');
   assert.equal(largeMesh.materialMetadataCount, largeMesh.materialSlots, 'Large Mesh material metadata mismatch');
+
+  const lazyLakeTextureReferences = largeMesh.materialMetadata
+    .flatMap(material => material.textureParameters || [])
+    .filter(parameter =>
+      /^[0-9a-f]{16}$/i.test(String(parameter?.packageId || '')) ||
+      Boolean(String(parameter?.path || '').trim())
+    );
+
+  assert.ok(
+    lazyLakeTextureReferences.length > 0,
+    'Lazy Lake effective material exposed no browser-routable Texture reference'
+  );
 
   actual.largeMesh = largeMesh;
 

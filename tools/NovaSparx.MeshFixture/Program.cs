@@ -161,28 +161,95 @@ var materialMetadata = mesh.Materials
             throw new InvalidDataException(
                 $"StaticMesh material slot {slotIndex} resolved to {loadedMaterial.ExportType}; expected MaterialInstanceConstant.");
 
+        var effectiveParameters = new CMaterialParams2();
+        instance.GetParams(
+            effectiveParameters,
+            EMaterialDepth.AllLayers);
+
+        TextureParameterReference DescribeTexture(
+            string name,
+            object reference)
+        {
+            var resolvedPath = string.Empty;
+            var packageId = string.Empty;
+            var index = 0;
+            var isImport = false;
+
+            if (reference is UUnrealMaterial materialReference)
+            {
+                resolvedPath =
+                    materialReference.GetPathName()
+                    ?? string.Empty;
+            }
+            else if (reference is FPackageIndex packageReference)
+            {
+                resolvedPath =
+                    ResolveReferencePath(packageReference)
+                    ?? string.Empty;
+                packageId =
+                    ResolveReferencePackageId(packageReference)
+                    ?? string.Empty;
+                index = packageReference.Index;
+                isImport = packageReference.IsImport;
+            }
+            else if (reference is FSoftObjectPath softReference)
+            {
+                resolvedPath =
+                    softReference.AssetPathName.Text
+                    ?? string.Empty;
+            }
+
+            return new TextureParameterReference(
+                name,
+                resolvedPath,
+                packageId,
+                index,
+                isImport
+            );
+        }
+
+        var effectiveTextureParameters = effectiveParameters.Textures
+            .Select(pair =>
+                DescribeTexture(
+                    pair.Key,
+                    pair.Value));
+
+        var directTextureParameters = instance.TextureParameterValues
+            .Where(parameter => parameter.ParameterValue is not null)
+            .Select(parameter =>
+                DescribeTexture(
+                    parameter.Name,
+                    parameter.ParameterValue!));
+
+        var textureParameters = effectiveTextureParameters
+            .Concat(directTextureParameters)
+            .Where(parameter =>
+                !string.IsNullOrWhiteSpace(parameter.path) ||
+                !string.IsNullOrWhiteSpace(parameter.packageId))
+            .GroupBy(parameter =>
+                (
+                    parameter.name.ToLowerInvariant(),
+                    parameter.path.ToLowerInvariant(),
+                    parameter.packageId.ToLowerInvariant()
+                ))
+            .Select(group => group.First())
+            .OrderBy(parameter => parameter.name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(parameter => parameter.path, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(parameter => parameter.index)
+            .ToArray();
+
         return new
         {
             exportType = loadedMaterial.ExportType,
-            textureParameters = instance.TextureParameterValues
-                .Where(parameter => parameter.ParameterValue is not null)
-                .Select(parameter => new
-                {
-                    name = parameter.Name,
-                    path = ResolveReferencePath(parameter.ParameterValue!) ?? string.Empty,
-                    packageId = ResolveReferencePackageId(parameter.ParameterValue!) ?? string.Empty,
-                    index = parameter.ParameterValue.Index,
-                    isImport = parameter.ParameterValue.IsImport
-                })
-                .OrderBy(parameter => parameter.name, StringComparer.OrdinalIgnoreCase)
-                .ThenBy(parameter => parameter.index)
-                .ToArray(),
-            vectorParameters = instance.VectorParameterValues
-                .Select(parameter => parameter.Name)
+            textureParameters,
+            vectorParameters = effectiveParameters.Colors.Keys
+                .Concat(instance.VectorParameterValues.Select(parameter => parameter.Name))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
                 .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
                 .ToArray(),
-            scalarParameters = instance.ScalarParameterValues
-                .Select(parameter => parameter.Name)
+            scalarParameters = effectiveParameters.Scalars.Keys
+                .Concat(instance.ScalarParameterValues.Select(parameter => parameter.Name))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
                 .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
                 .ToArray()
         };
@@ -220,3 +287,11 @@ sealed class BoundedReads(Stream inner, ReadBudget budget, CancellationToken tok
     public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     protected override void Dispose(bool disposing) { if (disposing) inner.Dispose(); base.Dispose(disposing); }
 }
+
+
+sealed record TextureParameterReference(
+    string name,
+    string path,
+    string packageId,
+    int index,
+    bool isImport);

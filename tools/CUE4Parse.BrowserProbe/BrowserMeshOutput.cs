@@ -88,42 +88,117 @@ internal static partial class BrowserMeshOutput
                         error);
                 }
 
-                if (loadedMaterial is not UMaterialInstanceConstant instance)
-                    throw new InvalidDataException(
-                        $"Mesh material slot {slotIndex} resolved to {loadedMaterial.ExportType}; expected MaterialInstanceConstant.");
+                // FModel accepts any UMaterialInterface here and asks CUE4Parse
+                // for the effective material. Restricting browser previews to
+                // MaterialInstanceConstant made otherwise-valid StaticMeshes fail.
+                var effectiveParameters = new CMaterialParams2();
+                loadedMaterial.GetParams(
+                    effectiveParameters,
+                    EMaterialDepth.AllLayers);
 
-                var textureParameters = instance.TextureParameterValues
-                    .Where(parameter => parameter.ParameterValue is not null)
-                    .Select(parameter =>
+                TextureParameterMetadata DescribeTexture(
+                    string name,
+                    object reference)
+                {
+                    var resolvedPath = string.Empty;
+                    var packageId = string.Empty;
+                    var index = 0;
+                    var isImport = false;
+
+                    if (reference is UUnrealMaterial materialReference)
                     {
-                        var reference = parameter.ParameterValue!;
-                        var resolvedPath = reference.ResolvedObject?.GetPathName() ?? string.Empty;
-
-                        if (string.IsNullOrWhiteSpace(resolvedPath) && resolveReferencePath is not null)
-                            resolvedPath = resolveReferencePath(reference) ?? string.Empty;
-
-                        var packageId =
-                            resolveReferencePackageId?.Invoke(reference)
+                        resolvedPath =
+                            materialReference.GetPathName()
+                            ?? string.Empty;
+                    }
+                    else if (reference is FPackageIndex packageReference)
+                    {
+                        index = packageReference.Index;
+                        isImport = packageReference.IsImport;
+                        resolvedPath =
+                            packageReference.ResolvedObject?.GetPathName()
                             ?? string.Empty;
 
-                        return new TextureParameterMetadata(
-                            parameter.Name,
-                            resolvedPath,
-                            packageId,
-                            reference.Index,
-                            reference.IsImport);
-                    })
+                        if (string.IsNullOrWhiteSpace(resolvedPath) &&
+                            resolveReferencePath is not null)
+                        {
+                            resolvedPath =
+                                resolveReferencePath(packageReference)
+                                ?? string.Empty;
+                        }
+
+                        packageId =
+                            resolveReferencePackageId?.Invoke(packageReference)
+                            ?? string.Empty;
+                    }
+                    else if (reference is FSoftObjectPath softReference)
+                    {
+                        resolvedPath =
+                            softReference.AssetPathName.Text
+                            ?? string.Empty;
+                    }
+
+                    return new TextureParameterMetadata(
+                        name,
+                        resolvedPath,
+                        packageId,
+                        index,
+                        isImport);
+                }
+
+                var effectiveTextureParameters = effectiveParameters.Textures
+                    .Select(pair =>
+                        DescribeTexture(
+                            pair.Key,
+                            pair.Value));
+
+                var directTextureParameters =
+                    loadedMaterial is UMaterialInstanceConstant directInstance
+                        ? directInstance.TextureParameterValues
+                            .Where(parameter => parameter.ParameterValue is not null)
+                            .Select(parameter =>
+                                DescribeTexture(
+                                    parameter.Name,
+                                    parameter.ParameterValue!))
+                        : Enumerable.Empty<TextureParameterMetadata>();
+
+                // CUE4Parse master resolves inherited material textures through
+                // GetParams(AllLayers), while the pinned Fortnite release still
+                // exposes some valid instance overrides only through
+                // TextureParameterValues. Preserve both sources and dedupe.
+                var textureParameters = effectiveTextureParameters
+                    .Concat(directTextureParameters)
+                    .Where(parameter =>
+                        !string.IsNullOrWhiteSpace(parameter.Path) ||
+                        !string.IsNullOrWhiteSpace(parameter.PackageId))
+                    .GroupBy(
+                        parameter =>
+                            (
+                                parameter.Name.ToLowerInvariant(),
+                                parameter.Path.ToLowerInvariant(),
+                                parameter.PackageId.ToLowerInvariant()
+                            ))
+                    .Select(group => group.First())
                     .OrderBy(parameter => parameter.Name, StringComparer.OrdinalIgnoreCase)
+                    .ThenBy(parameter => parameter.Path, StringComparer.OrdinalIgnoreCase)
                     .ThenBy(parameter => parameter.Index)
                     .ToArray();
 
-                var vectorParameters = instance.VectorParameterValues
-                    .Select(parameter => parameter.Name)
+                var vectorParameters = effectiveParameters.Colors.Keys
+                    .Concat(
+                        loadedMaterial is UMaterialInstanceConstant vectorInstance
+                            ? vectorInstance.VectorParameterValues.Select(parameter => parameter.Name)
+                            : Enumerable.Empty<string>())
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
                     .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
                     .ToArray();
 
-                var scalarParameters = instance.ScalarParameterValues
-                    .Select(parameter => parameter.Name)
+                var scalarParameters = effectiveParameters.Scalars.Keys
+                    .Concat(
+                        loadedMaterial is UMaterialInstanceConstant scalarInstance
+                            ? scalarInstance.ScalarParameterValues.Select(parameter => parameter.Name)
+                            : Enumerable.Empty<string>())
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
                     .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
                     .ToArray();
 

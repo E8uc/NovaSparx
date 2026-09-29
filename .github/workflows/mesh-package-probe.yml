@@ -2,7 +2,7 @@ name: Real Mesh package reference
 on:
   workflow_dispatch:
   push:
-    branches: ["codex/mesh-browser-proof"]
+    branches: ["main", "codex/mesh-browser-proof"]
     paths:
       - "tools/NovaSparx.MeshFixture/**"
       - "tools/CUE4Parse.BrowserProbe/**"
