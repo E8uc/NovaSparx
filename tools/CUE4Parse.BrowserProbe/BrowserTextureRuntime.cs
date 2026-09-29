@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Diagnostics.CodeAnalysis;
 using System.IO.Compression;
 using System.Text.Json;
@@ -27,6 +26,7 @@ internal static class BrowserTextureRuntime
     private const int MaxMappingsBytes = 32 * 1024 * 1024;
     private const int MaxMappingsExpandedBytes = 48 * 1024 * 1024;
     private const int MaxTocBytes = 32 * 1024 * 1024;
+    private const int MaxTocStructureBytes = 64 * 1024 * 1024;
     private const int MaxBlockBytes = 4 * 1024 * 1024;
     private const long MaxSparseBytes = 64L * 1024 * 1024;
     private const int DefaultPreviewSize = 1024;
@@ -2199,69 +2199,48 @@ internal static class BrowserTextureRuntime
                     (long)header.CompressionMethodNameCount *
                     header.CompressionMethodNameLength;
 
+                // CUE4Parse never validates or consumes IoStore block signatures;
+                // it only skips over them while constructing FIoStoreTocResource.
+                // Current Fortnite on-demand containers can carry ~60 MiB of these
+                // hashes alone. Copying them into browser WASM doubles that memory
+                // because FIoStoreTocResource clones its input archive.
+                //
+                // For the private sparse browser copy only, strip the Signed flag
+                // from the serialized header and omit the signature payload. All
+                // chunk IDs, offsets, compression blocks, IVs, methods, encryption,
+                // indexing and container identity remain byte-for-byte unchanged.
                 if (header.ContainerFlags.HasFlag(
                         EIoContainerFlags.Signed))
                 {
-                    // Match FIoStoreTocResource exactly. The signed section
-                    // starts with a runtime hashSize value, followed by the TOC
-                    // signature, block signature and one FSHAHash per
-                    // compression block. Do not assume hashSize is constant.
-                    if (
-                        required >
-                            input.Length -
-                            sizeof(int))
-                    {
-                        throw new InvalidDataException(
-                            $"{name} signed TOC prefix ends before hashSize.");
-                    }
-
-                    input.Position =
-                        required;
-
-                    var hashSizeBytes =
-                        new byte[
-                            sizeof(int)];
-
-                    await input.ReadExactlyAsync(
-                        hashSizeBytes.AsMemory(),
-                        cancellationToken);
-
-                    var signatureHashSize =
-                        BinaryPrimitives
-                            .ReadInt32LittleEndian(
-                                hashSizeBytes);
+                    const int containerFlagsOffset = 80;
 
                     if (
-                        signatureHashSize <= 0 ||
-                        signatureHashSize >
-                            1024 * 1024)
+                        headerBytes.Length <=
+                            containerFlagsOffset)
                     {
                         throw new InvalidDataException(
-                            $"{name} uses invalid signed TOC hash size {signatureHashSize}.");
+                            $"{name} IoStore header is too small to patch browser signature metadata.");
                     }
 
-                    required +=
-                        sizeof(int);
-
-                    required +=
-                        (long)signatureHashSize *
-                        2;
-
-                    required +=
-                        (long)CUE4Parse.UE4.Objects.Core.Misc.FSHAHash.SIZE *
-                        header.TocCompressedBlockEntryCount;
+                    headerBytes[
+                        containerFlagsOffset] =
+                        (byte)(
+                            headerBytes[
+                                containerFlagsOffset] &
+                            ~(byte)EIoContainerFlags.Signed
+                        );
                 }
             }
 
             if (required <
                     FIoStoreTocHeader.SIZE ||
                 required >
-                    MaxTocBytes ||
+                    MaxTocStructureBytes ||
                 required >
                     input.Length)
             {
                 throw new InvalidDataException(
-                    $"{name} structural TOC prefix is outside the browser budget: {required} bytes.");
+                    $"{name} compact structural TOC prefix is outside the browser budget: required={required}, limit={MaxTocStructureBytes}, file={input.Length}, entries={header.TocEntryCount}, blocks={header.TocCompressedBlockEntryCount}, ivs={header.EncryptionIVCount}, methods={header.CompressionMethodNameCount}, flags={header.ContainerFlags}, version={header.Version}.");
             }
 
             var output =

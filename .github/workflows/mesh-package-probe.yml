@@ -36,6 +36,15 @@ jobs:
             --configuration Release \
             -- web/reference-index
           test -s web/package-id-index/manifest.json
+
+      - name: Scan every large IoStore structural prefix
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet run \
+            --project tools/NovaSparx.MeshFixture/NovaSparx.MeshFixture.csproj \
+            --configuration Release \
+            -- --scan-large-tocs
       - uses: actions/upload-artifact@v4
         with:
           name: mesh-package-id-index
