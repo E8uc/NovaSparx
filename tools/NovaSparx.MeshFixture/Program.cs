@@ -161,28 +161,77 @@ var materialMetadata = mesh.Materials
             throw new InvalidDataException(
                 $"StaticMesh material slot {slotIndex} resolved to {loadedMaterial.ExportType}; expected MaterialInstanceConstant.");
 
+        var effectiveParameters = new CMaterialParams2();
+        instance.GetParams(
+            effectiveParameters,
+            EMaterialDepth.AllLayers);
+
+        object DescribeTexture(
+            string name,
+            ILoadableObject reference)
+        {
+            var path = string.Empty;
+            var packageId = string.Empty;
+            var index = 0;
+            var isImport = false;
+
+            if (reference is FPackageIndex packageReference)
+            {
+                path =
+                    ResolveReferencePath(packageReference)
+                    ?? string.Empty;
+                packageId =
+                    ResolveReferencePackageId(packageReference)
+                    ?? string.Empty;
+                index = packageReference.Index;
+                isImport = packageReference.IsImport;
+            }
+            else if (reference is FSoftObjectPath softReference)
+            {
+                path =
+                    softReference.AssetPathName.Text
+                    ?? string.Empty;
+            }
+
+            return new
+            {
+                name,
+                path,
+                packageId,
+                index,
+                isImport
+            };
+        }
+
+        var textureParameters = effectiveParameters.Textures
+            .Select(pair =>
+                DescribeTexture(
+                    pair.Key,
+                    pair.Value))
+            .Cast<dynamic>()
+            .Where(parameter =>
+                !string.IsNullOrWhiteSpace((string)parameter.path) ||
+                !string.IsNullOrWhiteSpace((string)parameter.packageId))
+            .GroupBy(parameter =>
+                (
+                    ((string)parameter.name).ToLowerInvariant(),
+                    ((string)parameter.path).ToLowerInvariant(),
+                    ((string)parameter.packageId).ToLowerInvariant()
+                ))
+            .Select(group => group.First())
+            .OrderBy(parameter => (string)parameter.name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(parameter => (string)parameter.path, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(parameter => (int)parameter.index)
+            .ToArray();
+
         return new
         {
             exportType = loadedMaterial.ExportType,
-            textureParameters = instance.TextureParameterValues
-                .Where(parameter => parameter.ParameterValue is not null)
-                .Select(parameter => new
-                {
-                    name = parameter.Name,
-                    path = ResolveReferencePath(parameter.ParameterValue!) ?? string.Empty,
-                    packageId = ResolveReferencePackageId(parameter.ParameterValue!) ?? string.Empty,
-                    index = parameter.ParameterValue.Index,
-                    isImport = parameter.ParameterValue.IsImport
-                })
-                .OrderBy(parameter => parameter.name, StringComparer.OrdinalIgnoreCase)
-                .ThenBy(parameter => parameter.index)
-                .ToArray(),
-            vectorParameters = instance.VectorParameterValues
-                .Select(parameter => parameter.Name)
+            textureParameters,
+            vectorParameters = effectiveParameters.Colors.Keys
                 .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
                 .ToArray(),
-            scalarParameters = instance.ScalarParameterValues
-                .Select(parameter => parameter.Name)
+            scalarParameters = effectiveParameters.Scalars.Keys
                 .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
                 .ToArray()
         };
