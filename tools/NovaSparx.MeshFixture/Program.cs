@@ -167,54 +167,26 @@ var materialMetadata = mesh.Materials
             EMaterialDepth.AllLayers);
 
         var textureParameters = effectiveParameters.Textures
-            .Select(pair =>
+            .Select(pair => new
             {
-                var reference = pair.Value;
-                var resolvedPath = string.Empty;
-                var packageId = string.Empty;
-                var index = 0;
-                var isImport = false;
-
-                if (reference is FPackageIndex packageReference)
-                {
-                    resolvedPath =
-                        ResolveReferencePath(packageReference)
-                        ?? string.Empty;
-                    packageId =
-                        ResolveReferencePackageId(packageReference)
-                        ?? string.Empty;
-                    index = packageReference.Index;
-                    isImport = packageReference.IsImport;
-                }
-                else if (reference is FSoftObjectPath softReference)
-                {
-                    resolvedPath =
-                        softReference.AssetPathName.Text
-                        ?? string.Empty;
-                }
-
-                return new
-                {
-                    name = pair.Key,
-                    path = resolvedPath,
-                    packageId,
-                    index,
-                    isImport
-                };
+                name = pair.Key,
+                path =
+                    pair.Value.GetPathName()
+                    ?? string.Empty,
+                packageId = string.Empty,
+                index = 0,
+                isImport = false
             })
             .Where(parameter =>
-                !string.IsNullOrWhiteSpace(parameter.path) ||
-                !string.IsNullOrWhiteSpace(parameter.packageId))
+                !string.IsNullOrWhiteSpace(parameter.path))
             .GroupBy(parameter =>
                 (
                     parameter.name.ToLowerInvariant(),
-                    parameter.path.ToLowerInvariant(),
-                    parameter.packageId.ToLowerInvariant()
+                    parameter.path.ToLowerInvariant()
                 ))
             .Select(group => group.First())
             .OrderBy(parameter => parameter.name, StringComparer.OrdinalIgnoreCase)
             .ThenBy(parameter => parameter.path, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(parameter => parameter.index)
             .ToArray();
 
         return new
