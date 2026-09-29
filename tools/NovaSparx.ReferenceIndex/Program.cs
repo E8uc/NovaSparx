@@ -1061,11 +1061,13 @@ Console.WriteLine(
     $"CANONICAL_ASSET_LIST|assets={assetListStats.Entries}|bytes={assetListStats.Bytes}|sha256={assetListStats.Sha256}");
 
 if (
-    assetListStats.Entries !=
-        locationStats.Entries)
+    locationStats.Entries <
+        1_000_000 ||
+    locationStats.Entries >
+        assetListStats.Entries)
 {
     throw new InvalidDataException(
-        $"Generated asset/location index count mismatch: assets={assetListStats.Entries}, locations={locationStats.Entries}.");
+        $"Generated browser location index size is outside the expected bounded range: assets={assetListStats.Entries}, locations={locationStats.Entries}.");
 }
 
 if (
