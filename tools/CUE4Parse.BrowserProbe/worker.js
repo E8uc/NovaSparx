@@ -458,7 +458,17 @@ try {
                     workerUrl.searchParams
                       .get("maxSize") ||
                     "1024"
-                  )
+                  ),
+                ...(meshMode
+                  ? [
+                      "--resolve-texture-package-id=" +
+                        String(
+                          workerUrl.searchParams
+                            .get("packageId") ||
+                          ""
+                        )
+                    ]
+                  : [])
               ]
             : [];
 
