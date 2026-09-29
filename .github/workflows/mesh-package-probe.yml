@@ -25,6 +25,15 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "10.0.x"
+      - name: Scan Fortnite Studio large IoStore structural prefixes first
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet run \
+            --project tools/NovaSparx.MeshFixture/NovaSparx.MeshFixture.csproj \
+            --configuration Release \
+            -- --scan-large-tocs-studio
+
       - name: Build current package ID location index
         env:
           NOVASPARX_CACHE_DIR: /tmp/novasparx-mesh-package-index
