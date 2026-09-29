@@ -236,6 +236,18 @@ var packageIdLocations =
         string>(
             StringComparer.Ordinal);
 
+var packageIdsByPath =
+    new SortedDictionary<
+        string,
+        string>(
+            StringComparer.Ordinal);
+
+var canonicalPathsByPath =
+    new SortedDictionary<
+        string,
+        string>(
+            StringComparer.Ordinal);
+
 var locationContainers =
     new HashSet<string>(
         StringComparer.OrdinalIgnoreCase);
@@ -321,13 +333,28 @@ foreach (
         continue;
     }
 
-    packageIdLocations[
+    var packageId =
         pair.Key.id
             .ToString(
-                "x16")] =
+                "x16");
+
+    packageIdLocations[
+        packageId] =
         canonicalPath +
         "\t" +
         tocPath;
+
+    var normalizedPath =
+        canonicalPath
+            .ToLowerInvariant();
+
+    packageIdsByPath[
+        normalizedPath] =
+        packageId;
+
+    canonicalPathsByPath[
+        normalizedPath] =
+        canonicalPath;
 }
 
 static byte LocationShard(
@@ -365,6 +392,12 @@ WriteLocationIndexAsync(
     IReadOnlyDictionary<
         string,
         string> source,
+    IReadOnlyDictionary<
+        string,
+        string> packageIds,
+    IReadOnlyDictionary<
+        string,
+        string> canonicalPaths,
     string version,
     int containerCount,
     CancellationToken cancellationToken)
@@ -451,6 +484,42 @@ WriteLocationIndexAsync(
                 file,
                 CompressionLevel.SmallestSize);
 
+        var shardPackageIds =
+            new SortedDictionary<
+                string,
+                string>(
+                    StringComparer.Ordinal);
+
+        var shardCanonicalPaths =
+            new SortedDictionary<
+                string,
+                string>(
+                    StringComparer.Ordinal);
+
+        foreach (
+            var item in pair.Value)
+        {
+            if (
+                packageIds.TryGetValue(
+                    item.Key,
+                    out var packageId))
+            {
+                shardPackageIds[
+                    item.Key] =
+                    packageId;
+            }
+
+            if (
+                canonicalPaths.TryGetValue(
+                    item.Key,
+                    out var canonicalPath))
+            {
+                shardCanonicalPaths[
+                    item.Key] =
+                    canonicalPath;
+            }
+        }
+
         var payload =
             new Dictionary<
                 string,
@@ -463,7 +532,13 @@ WriteLocationIndexAsync(
                     "toc",
 
                 ["items"] =
-                    pair.Value
+                    pair.Value,
+
+                ["packageIds"] =
+                    shardPackageIds,
+
+                ["canonicalPaths"] =
+                    shardCanonicalPaths
             };
 
         await JsonSerializer
@@ -924,6 +999,8 @@ var locationStats =
     await WriteLocationIndexAsync(
         locationOutputDirectory,
         packageLocations,
+        packageIdsByPath,
+        canonicalPathsByPath,
         version,
         locationContainers.Count,
         timeout.Token);
