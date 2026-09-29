@@ -119,7 +119,70 @@ function installRangeRelayFetch(relayEndpoint) {
     return total;
   }
 
+  const manifestCacheName =
+    "novasparx-manifest-v1";
+
+  async function openManifestCache() {
+    try {
+      if (
+        typeof caches ===
+          "undefined" ||
+        typeof caches.open !==
+          "function"
+      ) {
+        return null;
+      }
+
+      return await caches.open(
+        manifestCacheName
+      );
+    } catch {
+      return null;
+    }
+  }
+
   async function bufferManifestRelay(input, init) {
+    const key =
+      new Request(
+        requestUrl(input),
+        {
+          method: "GET"
+        }
+      );
+
+    const cache =
+      await openManifestCache();
+
+    if (cache) {
+      try {
+        const cached =
+          await cache.match(
+            key
+          );
+
+        if (cached) {
+          const declared =
+            Number(
+              cached.headers.get(
+                "content-length"
+              ) || 0
+            );
+
+          if (
+            declared >= 32 &&
+            declared <=
+              maxManifestBytes
+          ) {
+            return cached;
+          }
+
+          await cache.delete(
+            key
+          );
+        }
+      } catch {}
+    }
+
     const response =
       await nativeFetch(
         input,
@@ -160,25 +223,55 @@ function installRangeRelayFetch(relayEndpoint) {
       );
     }
 
-    return new Response(
-      bytes,
-      {
-        status: response.status,
-        headers: {
-          "content-type":
-            response.headers.get(
-              "content-type"
-            ) ||
-            "application/octet-stream",
-          "content-length":
-            String(
-              bytes.byteLength
-            ),
-          "x-novasparx-fetch-source":
-            "manifest-buffer"
+    const buffered =
+      new Response(
+        bytes,
+        {
+          status: response.status,
+          headers: {
+            "content-type":
+              response.headers.get(
+                "content-type"
+              ) ||
+              "application/octet-stream",
+            "content-length":
+              String(
+                bytes.byteLength
+              ),
+            "x-novasparx-fetch-source":
+              "manifest-buffer"
+          }
         }
-      }
-    );
+      );
+
+    if (cache) {
+      try {
+        const keys =
+          await cache.keys();
+
+        await Promise.all(
+          keys
+            .filter(
+              request =>
+                request.url !==
+                  key.url
+            )
+            .map(
+              request =>
+                cache.delete(
+                  request
+                )
+            )
+        );
+
+        await cache.put(
+          key,
+          buffered.clone()
+        );
+      } catch {}
+    }
+
+    return buffered;
   }
 
   async function relayWhole(target, input, init) {
