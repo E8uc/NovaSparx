@@ -146,11 +146,28 @@ internal static partial class BrowserMeshOutput
                         isImport);
                 }
 
-                var textureParameters = effectiveParameters.Textures
+                var effectiveTextureParameters = effectiveParameters.Textures
                     .Select(pair =>
                         DescribeTexture(
                             pair.Key,
-                            pair.Value))
+                            pair.Value));
+
+                var directTextureParameters =
+                    loadedMaterial is UMaterialInstanceConstant directInstance
+                        ? directInstance.TextureParameterValues
+                            .Where(parameter => parameter.ParameterValue is not null)
+                            .Select(parameter =>
+                                DescribeTexture(
+                                    parameter.Name,
+                                    parameter.ParameterValue!))
+                        : Enumerable.Empty<TextureParameterMetadata>();
+
+                // CUE4Parse master resolves inherited material textures through
+                // GetParams(AllLayers), while the pinned Fortnite release still
+                // exposes some valid instance overrides only through
+                // TextureParameterValues. Preserve both sources and dedupe.
+                var textureParameters = effectiveTextureParameters
+                    .Concat(directTextureParameters)
                     .Where(parameter =>
                         !string.IsNullOrWhiteSpace(parameter.Path) ||
                         !string.IsNullOrWhiteSpace(parameter.PackageId))
@@ -168,10 +185,20 @@ internal static partial class BrowserMeshOutput
                     .ToArray();
 
                 var vectorParameters = effectiveParameters.Colors.Keys
+                    .Concat(
+                        loadedMaterial is UMaterialInstanceConstant vectorInstance
+                            ? vectorInstance.VectorParameterValues.Select(parameter => parameter.Name)
+                            : Enumerable.Empty<string>())
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
                     .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
                     .ToArray();
 
                 var scalarParameters = effectiveParameters.Scalars.Keys
+                    .Concat(
+                        loadedMaterial is UMaterialInstanceConstant scalarInstance
+                            ? scalarInstance.ScalarParameterValues.Select(parameter => parameter.Name)
+                            : Enumerable.Empty<string>())
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
                     .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
                     .ToArray();
 
