@@ -79,10 +79,32 @@ jobs:
         include:
           - source: release
             browser: chromium
+            asset: callwaiting
+            path: fortnitegame/plugins/gamefeatures/juno/figurecosmetics/content/props/emote/callwaiting/mesh/sm_callwaiting.uasset
           - source: release
             browser: webkit
+            asset: callwaiting
+            path: fortnitegame/plugins/gamefeatures/juno/figurecosmetics/content/props/emote/callwaiting/mesh/sm_callwaiting.uasset
           - source: master
             browser: chromium
+            asset: callwaiting
+            path: fortnitegame/plugins/gamefeatures/juno/figurecosmetics/content/props/emote/callwaiting/mesh/sm_callwaiting.uasset
+          - source: release
+            browser: chromium
+            asset: stw-flowers
+            path: fortnitegame/content/environments/arid/other/sm_stw_flowers_group_02.uasset
+          - source: release
+            browser: chromium
+            asset: stw-tree-medium
+            path: fortnitegame/plugins/gamefeatures/savetheworld/content/environments/sets/stw_spring/meshes/foliage/sm_stw_tree_medium.uasset
+          - source: release
+            browser: webkit
+            asset: stw-tree-medium
+            path: fortnitegame/plugins/gamefeatures/savetheworld/content/environments/sets/stw_spring/meshes/foliage/sm_stw_tree_medium.uasset
+          - source: release
+            browser: chromium
+            asset: stw-crystal-scree
+            path: fortnitegame/plugins/gamefeatures/stw/stw_horde/content/meshes/sm_stwh_crystalscree01.uasset
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -104,6 +126,7 @@ jobs:
       - name: Capture bounded real StaticMesh reference
         env:
           PROBE_SOURCE: ${{ matrix.source }}
+          NOVASPARX_MESH_PATH: ${{ matrix.path }}
         shell: bash
         run: |
           set -euo pipefail
@@ -128,7 +151,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: E8uc/Fortnite-agent
-          ref: 369c51ac33e1ea57a0cc17d286a8d6816b6f7a74
+          ref: 4c2322054317423966ebb9a9b4bf8be755279e40
           path: tools/fnaa-renderer
           sparse-checkout: Fortnite-Ai-Agent-GitHub-Cloudflare/novasparx-renderer.js
           sparse-checkout-cone-mode: false
@@ -150,7 +173,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: real-mesh-reference-${{ matrix.source }}-${{ matrix.browser }}
+          name: real-mesh-reference-${{ matrix.source }}-${{ matrix.browser }}-${{ matrix.asset }}
           path: |
             mesh-reference.json
             browser-runtime-proof.json
