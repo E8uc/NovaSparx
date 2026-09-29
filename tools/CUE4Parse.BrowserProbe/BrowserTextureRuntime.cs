@@ -336,7 +336,7 @@ internal static class BrowserTextureRuntime
         if (sparseTargetToc)
         {
             targetReader =
-                new IoStoreReader(
+                new BrowserSparseIoStoreReader(
                     new FByteArchive(
                         targetTocFile.FileName,
                         targetToc,
@@ -510,6 +510,15 @@ internal static class BrowserTextureRuntime
             BackingFor,
             targetKey,
             cancellationToken);
+
+        if (
+            targetReader is
+                BrowserSparseIoStoreReader
+                    sparseReader)
+        {
+            sparseReader
+                .InitializePreparedContainerHeader();
+        }
 
         provider.RegisterVfs(
             new FByteArchive(
@@ -2448,6 +2457,37 @@ internal static class BrowserTextureRuntime
 
         return values
             .ToArray();
+    }
+
+    private sealed class BrowserSparseIoStoreReader
+        : IoStoreReader
+    {
+        public BrowserSparseIoStoreReader(
+            FArchive tocStream,
+            Func<string, FArchive> openContainerStream,
+            EIoStoreTocReadOptions readOptions)
+            : base(
+                tocStream,
+                openContainerStream,
+                readOptions)
+        {
+        }
+
+        public void InitializePreparedContainerHeader()
+        {
+            // Sparse large-UTOC mode deliberately skips Mount(), because the
+            // directory index lives outside the structural prefix. CUE4Parse
+            // normally initializes its lazy ContainerHeader from Mount().
+            // WarmChunksAsync has already populated the exact ContainerHeader
+            // compression blocks in SparseBacking, so initialize only that
+            // lazy reader here without touching the full directory index.
+            InitializeContainerHeader();
+
+            _ =
+                ContainerHeader
+                ?? throw new InvalidDataException(
+                    "Sparse IoStore ContainerHeader could not be initialized.");
+        }
     }
 
     private static int Align16(
