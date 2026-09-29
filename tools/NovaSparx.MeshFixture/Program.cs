@@ -166,7 +166,7 @@ var materialMetadata = mesh.Materials
             effectiveParameters,
             EMaterialDepth.AllLayers);
 
-        object DescribeTexture(
+        (string name, string path, string packageId, int index, bool isImport) DescribeTexture(
             string name,
             object reference)
         {
@@ -199,14 +199,13 @@ var materialMetadata = mesh.Materials
                     ?? string.Empty;
             }
 
-            return new
-            {
+            return (
                 name,
-                path = resolvedPath,
+                resolvedPath,
                 packageId,
                 index,
                 isImport
-            };
+            );
         }
 
         var effectiveTextureParameters = effectiveParameters.Textures
@@ -224,20 +223,19 @@ var materialMetadata = mesh.Materials
 
         var textureParameters = effectiveTextureParameters
             .Concat(directTextureParameters)
-            .Cast<dynamic>()
             .Where(parameter =>
-                !string.IsNullOrWhiteSpace((string)parameter.path) ||
-                !string.IsNullOrWhiteSpace((string)parameter.packageId))
+                !string.IsNullOrWhiteSpace(parameter.path) ||
+                !string.IsNullOrWhiteSpace(parameter.packageId))
             .GroupBy(parameter =>
                 (
-                    ((string)parameter.name).ToLowerInvariant(),
-                    ((string)parameter.path).ToLowerInvariant(),
-                    ((string)parameter.packageId).ToLowerInvariant()
+                    parameter.name.ToLowerInvariant(),
+                    parameter.path.ToLowerInvariant(),
+                    parameter.packageId.ToLowerInvariant()
                 ))
             .Select(group => group.First())
-            .OrderBy(parameter => (string)parameter.name, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(parameter => (string)parameter.path, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(parameter => (int)parameter.index)
+            .OrderBy(parameter => parameter.name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(parameter => parameter.path, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(parameter => parameter.index)
             .ToArray();
 
         return new
