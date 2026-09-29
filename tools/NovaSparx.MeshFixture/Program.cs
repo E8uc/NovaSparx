@@ -166,62 +166,55 @@ var materialMetadata = mesh.Materials
             effectiveParameters,
             EMaterialDepth.AllLayers);
 
-        object DescribeTexture(
-            string name,
-            ILoadableObject reference)
-        {
-            var path = string.Empty;
-            var packageId = string.Empty;
-            var index = 0;
-            var isImport = false;
-
-            if (reference is FPackageIndex packageReference)
-            {
-                path =
-                    ResolveReferencePath(packageReference)
-                    ?? string.Empty;
-                packageId =
-                    ResolveReferencePackageId(packageReference)
-                    ?? string.Empty;
-                index = packageReference.Index;
-                isImport = packageReference.IsImport;
-            }
-            else if (reference is FSoftObjectPath softReference)
-            {
-                path =
-                    softReference.AssetPathName.Text
-                    ?? string.Empty;
-            }
-
-            return new
-            {
-                name,
-                path,
-                packageId,
-                index,
-                isImport
-            };
-        }
-
         var textureParameters = effectiveParameters.Textures
             .Select(pair =>
-                DescribeTexture(
-                    pair.Key,
-                    pair.Value))
-            .Cast<dynamic>()
+            {
+                var reference = pair.Value;
+                var resolvedPath = string.Empty;
+                var packageId = string.Empty;
+                var index = 0;
+                var isImport = false;
+
+                if (reference is FPackageIndex packageReference)
+                {
+                    resolvedPath =
+                        ResolveReferencePath(packageReference)
+                        ?? string.Empty;
+                    packageId =
+                        ResolveReferencePackageId(packageReference)
+                        ?? string.Empty;
+                    index = packageReference.Index;
+                    isImport = packageReference.IsImport;
+                }
+                else if (reference is FSoftObjectPath softReference)
+                {
+                    resolvedPath =
+                        softReference.AssetPathName.Text
+                        ?? string.Empty;
+                }
+
+                return new
+                {
+                    name = pair.Key,
+                    path = resolvedPath,
+                    packageId,
+                    index,
+                    isImport
+                };
+            })
             .Where(parameter =>
-                !string.IsNullOrWhiteSpace((string)parameter.path) ||
-                !string.IsNullOrWhiteSpace((string)parameter.packageId))
+                !string.IsNullOrWhiteSpace(parameter.path) ||
+                !string.IsNullOrWhiteSpace(parameter.packageId))
             .GroupBy(parameter =>
                 (
-                    ((string)parameter.name).ToLowerInvariant(),
-                    ((string)parameter.path).ToLowerInvariant(),
-                    ((string)parameter.packageId).ToLowerInvariant()
+                    parameter.name.ToLowerInvariant(),
+                    parameter.path.ToLowerInvariant(),
+                    parameter.packageId.ToLowerInvariant()
                 ))
             .Select(group => group.First())
-            .OrderBy(parameter => (string)parameter.name, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(parameter => (string)parameter.path, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(parameter => (int)parameter.index)
+            .OrderBy(parameter => parameter.name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(parameter => parameter.path, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(parameter => parameter.index)
             .ToArray();
 
         return new
