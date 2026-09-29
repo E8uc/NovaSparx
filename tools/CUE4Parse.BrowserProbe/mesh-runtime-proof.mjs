@@ -1,5 +1,55 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
+import { gunzipSync } from 'node:zlib';
+
+const LAZY_LAKE_MESH =
+  'FortniteGame/Content/Environments/Apollo/Props/LazyLakeSign/Mesh/SM_LazyLakeLodge_Sign.uasset';
+
+function findPackageLocationByPath(expectedPath) {
+  const root = path.resolve('web/package-id-index');
+  const expected = String(expectedPath || '').toLowerCase();
+
+  for (const file of fs.readdirSync(root).filter(name => name.endsWith('.json.gz')).sort()) {
+    const payload = JSON.parse(
+      gunzipSync(
+        fs.readFileSync(
+          path.join(root, file)
+        )
+      ).toString('utf8')
+    );
+
+    for (const [packageId, value] of Object.entries(payload.items || {})) {
+      if (typeof value !== 'string') continue;
+
+      const separator = value.indexOf('\t');
+      if (separator <= 0) continue;
+
+      const assetPath = value.slice(0, separator);
+      const toc = value.slice(separator + 1);
+
+      if (assetPath.toLowerCase() !== expected) continue;
+
+      if (
+        !/^[0-9a-f]{16}$/i.test(packageId) ||
+        !/\.uasset$/i.test(assetPath) ||
+        !/\.utoc$/i.test(toc)
+      ) {
+        throw new Error('Lazy Lake package index entry is invalid');
+      }
+
+      return {
+        packageId: packageId.toLowerCase(),
+        path: assetPath,
+        toc
+      };
+    }
+  }
+
+  throw new Error(
+    'Lazy Lake Mesh is absent from the generated package-id index'
+  );
+}
 
 function textureRoleScore(parameter) {
   const name = String(parameter?.name || '').toLowerCase();
@@ -19,6 +69,13 @@ function textureRoleScore(parameter) {
 
 export async function proveMesh(page, manifestUrl, chunkBase) {
   const reference = JSON.parse(fs.readFileSync('mesh-reference.json', 'utf8'));
+  const lazyLake = findPackageLocationByPath(LAZY_LAKE_MESH);
+
+  assert.match(
+    lazyLake.toc,
+    /pakchunk11-WindowsClient\.utoc$/i,
+    'Lazy Lake no-index proof no longer targets pakchunk11'
+  );
 
   await page.addScriptTag({ url: '/mesh-renderer.js' });
 
@@ -444,6 +501,141 @@ export async function proveMesh(page, manifestUrl, chunkBase) {
     'REAL_MESH_WORKER_PROVEN',
     JSON.stringify(actual)
   );
+
+  const lazyLakeGeometry = await page.evaluate(async ({
+    lazyLake,
+    manifestUrl,
+    chunkBase
+  }) => {
+    return await new Promise((resolve, reject) => {
+      const url = new URL('/worker.js', location.href);
+
+      for (const [key, value] of Object.entries({
+        test: 'resolve-mesh-relay',
+        path: lazyLake.path.toLowerCase(),
+        toc: lazyLake.toc,
+        packageId: lazyLake.packageId,
+        geometryOnly: '1',
+        manifest: manifestUrl,
+        chunkBase,
+        relay: new URL('/edge/range', location.href).href
+      })) {
+        url.searchParams.set(key, value);
+      }
+
+      const worker = new Worker(url, { type: 'module' });
+      let geometry = null;
+
+      const finish = (error, value) => {
+        clearTimeout(timer);
+        worker.terminate();
+        error ? reject(error) : resolve(value);
+      };
+
+      const timer = setTimeout(
+        () => finish(new Error('Lazy Lake no-index Mesh Worker timed out')),
+        180000
+      );
+
+      worker.onerror = event =>
+        finish(
+          new Error(
+            event.message ||
+            'Lazy Lake no-index Mesh Worker failed'
+          )
+        );
+
+      worker.onmessage = ({ data: message }) => {
+        if (message.type === 'error') {
+          finish(
+            new Error(
+              message.error ||
+              'Lazy Lake no-index Mesh Worker failed'
+            )
+          );
+          return;
+        }
+
+        if (message.type === 'mesh') {
+          if (geometry) {
+            finish(new Error('Lazy Lake no-index Mesh emitted duplicate geometry'));
+            return;
+          }
+
+          geometry = message;
+          return;
+        }
+
+        if (message.type !== 'done') return;
+
+        if (message.exitCode !== 0 || !geometry) {
+          finish(
+            new Error(
+              'Lazy Lake no-index Mesh Worker completed without geometry'
+            )
+          );
+          return;
+        }
+
+        finish(null, {
+          path: geometry.path,
+          vertexCount: geometry.positions.byteLength / 12,
+          indexCount: geometry.indices.byteLength / 4,
+          uvValueCount: geometry.uv0.byteLength / 4,
+          materialSlots: geometry.materialSlotCount
+        });
+      };
+    });
+  }, {
+    lazyLake,
+    manifestUrl,
+    chunkBase
+  });
+
+  assert.equal(
+    lazyLakeGeometry.path.toLowerCase(),
+    lazyLake.path.toLowerCase(),
+    'Lazy Lake canonical Mesh path'
+  );
+
+  assert.ok(
+    lazyLakeGeometry.vertexCount >= 3 &&
+    lazyLakeGeometry.vertexCount <= 250000,
+    'Lazy Lake no-index Mesh returned an invalid vertex count'
+  );
+
+  assert.ok(
+    lazyLakeGeometry.indexCount >= 3 &&
+    lazyLakeGeometry.indexCount <= 1500000 &&
+    lazyLakeGeometry.indexCount % 3 === 0,
+    'Lazy Lake no-index Mesh returned an invalid index count'
+  );
+
+  assert.equal(
+    lazyLakeGeometry.uvValueCount,
+    lazyLakeGeometry.vertexCount * 2,
+    'Lazy Lake no-index Mesh UV count'
+  );
+
+  assert.ok(
+    Number.isInteger(lazyLakeGeometry.materialSlots) &&
+    lazyLakeGeometry.materialSlots >= 0 &&
+    lazyLakeGeometry.materialSlots <= 256,
+    'Lazy Lake no-index Mesh material slot count'
+  );
+
+  console.log(
+    'REAL_LAZY_LAKE_NOINDEX_MESH_PROVEN',
+    JSON.stringify({
+      ...lazyLake,
+      ...lazyLakeGeometry
+    })
+  );
+
+  actual.lazyLakeNoIndex = {
+    ...lazyLake,
+    ...lazyLakeGeometry
+  };
 
   return actual;
 }
