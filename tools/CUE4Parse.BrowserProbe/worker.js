@@ -1,4 +1,35 @@
-import { dotnet } from "./_framework/dotnet.js";
+const workerModuleUrl =
+  new URL(import.meta.url);
+
+const runtimeRevision =
+  String(
+    workerModuleUrl
+      .searchParams
+      .get("runtimeRevision") ||
+    ""
+  )
+    .trim()
+    .slice(0, 64);
+
+const dotnetModuleUrl =
+  new URL(
+    "./_framework/dotnet.js",
+    workerModuleUrl
+  );
+
+if (runtimeRevision) {
+  dotnetModuleUrl
+    .searchParams
+    .set(
+      "v",
+      runtimeRevision
+    );
+}
+
+const { dotnet } =
+  await import(
+    dotnetModuleUrl.href
+  );
 
 const relayAllowedHosts =
   new Set([
