@@ -104,6 +104,7 @@ jobs:
             -- web/reference-index
 
           test -s web/location-index/manifest.json
+          test -s web/studio-location-index/manifest.json
           test -s web/package-id-index/manifest.json
           test -s web/asset-list/manifest.json
           test -s web/asset-list/fortnite_assets.gz
@@ -183,11 +184,13 @@ jobs:
           mkdir -p \
             "$generated/reference-index" \
             "$generated/location-index" \
+            "$generated/studio-location-index" \
             "$generated/package-id-index" \
             "$generated/asset-list"
 
           cp -a web/reference-index/. "$generated/reference-index/"
           cp -a web/location-index/. "$generated/location-index/"
+          cp -a web/studio-location-index/. "$generated/studio-location-index/"
           cp -a web/package-id-index/. "$generated/package-id-index/"
           cp -a web/asset-list/. "$generated/asset-list/"
 
@@ -197,17 +200,20 @@ jobs:
           rm -rf \
             web/reference-index \
             web/location-index \
+            web/studio-location-index \
             web/package-id-index \
             web/asset-list
 
           mkdir -p \
             web/reference-index \
             web/location-index \
+            web/studio-location-index \
             web/package-id-index \
             web/asset-list
 
           cp -a "$generated/reference-index"/. web/reference-index/
           cp -a "$generated/location-index"/. web/location-index/
+          cp -a "$generated/studio-location-index"/. web/studio-location-index/
           cp -a "$generated/package-id-index"/. web/package-id-index/
           cp -a "$generated/asset-list"/. web/asset-list/
 
@@ -217,6 +223,7 @@ jobs:
           git add \
             web/reference-index \
             web/location-index \
+            web/studio-location-index \
             web/package-id-index \
             web/asset-list
 
