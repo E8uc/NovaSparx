@@ -86,6 +86,37 @@ if (texturePathArgument is not null)
             args,
             "--resolve-texture-aes-api=");
 
+    var packageIdArgument =
+        args.FirstOrDefault(
+            argument =>
+                argument.StartsWith(
+                    "--resolve-texture-package-id=",
+                    StringComparison.Ordinal));
+
+    var packageIdHex =
+        packageIdArgument is null
+            ? null
+            : packageIdArgument[
+                "--resolve-texture-package-id=".Length..];
+
+    var geometryOnly =
+        args.Any(
+            argument =>
+                argument.Equals(
+                    "--resolve-texture-geometry-only=1",
+                    StringComparison.Ordinal));
+
+    if (
+        !resolveMesh &&
+        (
+            packageIdHex is not null ||
+            geometryOnly
+        ))
+    {
+        throw new ArgumentException(
+            "Mesh-only browser runtime arguments were supplied to a Texture request.");
+    }
+
     var maxSizeArgument =
         args.FirstOrDefault(
             argument =>
@@ -121,7 +152,9 @@ if (texturePathArgument is not null)
         aesApiUrl,
         maxPreviewSize,
         timeout.Token,
-        resolveMesh);
+        resolveMesh,
+        packageIdHex,
+        geometryOnly);
 
     return 0;
 }
