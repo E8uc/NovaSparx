@@ -4,7 +4,7 @@ using CUE4Parse.Compression;
 using EpicManifestParser;
 using EpicManifestParser.UE;
 
-var repo = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../"));
+var repo = Directory.GetCurrentDirectory();
 var indexRoot = Path.Combine(repo, "web", "location-index");
 var indexMeta = JsonDocument.Parse(await File.ReadAllBytesAsync(Path.Combine(indexRoot, "manifest.json")));
 var build = indexMeta.RootElement.GetProperty("fortniteVersion").GetString() ?? throw new Exception("Missing index build");
