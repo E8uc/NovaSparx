@@ -88,16 +88,11 @@ internal static partial class BrowserMeshOutput
                         error);
                 }
 
-                if (loadedMaterial is not UMaterialInstanceConstant instance)
-                    throw new InvalidDataException(
-                        $"Mesh material slot {slotIndex} resolved to {loadedMaterial.ExportType}; expected MaterialInstanceConstant.");
-
-                // Match CUE4Parse/FModel material resolution instead of inspecting
-                // only this MaterialInstanceConstant's direct overrides. AllLayers walks
-                // the Parent chain first, applies instance overrides, and adds canonical
-                // fallbacks such as PM_Diffuse for the effective BaseColor texture.
+                // FModel accepts any UMaterialInterface here and asks CUE4Parse
+                // for the effective material. Restricting browser previews to
+                // MaterialInstanceConstant made otherwise-valid StaticMeshes fail.
                 var effectiveParameters = new CMaterialParams2();
-                instance.GetParams(
+                loadedMaterial.GetParams(
                     effectiveParameters,
                     EMaterialDepth.AllLayers);
 
