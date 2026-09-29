@@ -34,7 +34,11 @@ internal static class BrowserTextureRuntime
         DynamicallyAccessedMemberTypes.PublicParameterlessConstructor,
         typeof(UTexture2D))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(UStaticMesh))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(UMaterial))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(UMaterialInstanceConstant))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(UMaterialInstanceDynamic))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(UMaterialInstanceTimeVarying))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(ULandscapeMaterialInstanceConstant))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors, typeof(FMaterialInstanceBasePropertyOverrides))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors, typeof(FStaticParameterSet))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors, typeof(FStaticParameterBase))]
