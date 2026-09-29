@@ -45,6 +45,15 @@ jobs:
             --project tools/NovaSparx.MeshFixture/NovaSparx.MeshFixture.csproj \
             --configuration Release \
             -- --scan-large-tocs
+
+      - name: Scan every Fortnite Studio large IoStore structural prefix
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet run \
+            --project tools/NovaSparx.MeshFixture/NovaSparx.MeshFixture.csproj \
+            --configuration Release \
+            -- --scan-large-tocs-studio
       - uses: actions/upload-artifact@v4
         with:
           name: mesh-package-id-index
