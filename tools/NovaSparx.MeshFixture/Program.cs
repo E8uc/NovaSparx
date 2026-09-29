@@ -17,14 +17,52 @@ using NovaSparx.Backend;
 using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
 using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(45) };
 var sources = new PublicFortniteSources(client, NullLogger<PublicFortniteSources>.Instance);
-var (manifest, build) = await sources.GetLiveManifestAsync(timeout.Token);
+
+var scanStudioTocs =
+    args.Length > 0 &&
+    args[0].Equals(
+        "--scan-large-tocs-studio",
+        StringComparison.OrdinalIgnoreCase);
+
+FBuildPatchAppManifest manifest;
+string build;
+
+if (scanStudioTocs)
+{
+    var studio =
+        await sources.GetStudioManifestAsync(
+            timeout.Token)
+        ?? throw new InvalidDataException(
+            "Fortnite_Studio manifest is unavailable.");
+
+    manifest =
+        studio.Value.Manifest;
+
+    build =
+        studio.Value.Version;
+}
+else
+{
+    (manifest, build) =
+        await sources.GetLiveManifestAsync(
+            timeout.Token);
+}
+
 var keys = await sources.GetAesKeysAsync(timeout.Token);
 // Verified on Release-42.20-CL-58011042: cooked desktop retains minMobileLODIdx.
 // Without this field the LOD count is read as zero and Nanite starts 4100 bytes early.
 var versions = new VersionContainer(EGame.GAME_UE6_0,
     optionOverrides: new Dictionary<string, bool> { ["StaticMesh.KeepMobileMinLODSettingOnDesktop"] = true });
 
-if (args.Length > 0 && args[0].Equals("--scan-large-tocs", StringComparison.OrdinalIgnoreCase))
+if (
+    args.Length > 0 &&
+    (
+        args[0].Equals(
+            "--scan-large-tocs",
+            StringComparison.OrdinalIgnoreCase) ||
+        scanStudioTocs
+    )
+)
 {
     const long sparseThreshold = 32L * 1024 * 1024;
     const long structuralLimit = 64L * 1024 * 1024;
@@ -120,7 +158,7 @@ if (args.Length > 0 && args[0].Equals("--scan-large-tocs", StringComparison.Ordi
     }
 
     Console.WriteLine(
-        $"LARGE_TOC_SCAN_OK|count={rows.Count}|maxBrowserRequired={maxRequired}|maxFile={maxName}|limit={structuralLimit}");
+        $"{(scanStudioTocs ? "STUDIO_" : string.Empty)}LARGE_TOC_SCAN_OK|count={rows.Count}|maxBrowserRequired={maxRequired}|maxFile={maxName}|limit={structuralLimit}|build={build}");
 
     if (maxRequired > structuralLimit)
         throw new InvalidDataException(
