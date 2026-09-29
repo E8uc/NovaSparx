@@ -34,6 +34,17 @@ jobs:
             --configuration Release \
             -- --scan-large-tocs-studio
 
+      - name: Capture exact reported STW Mesh metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          NOVASPARX_MESH_PATH='fortnitegame/content/environments/arid/other/sm_stw_flowers_group_02.uasset' \
+            dotnet run --project tools/NovaSparx.MeshFixture/NovaSparx.MeshFixture.csproj --configuration Release -- reported-stw-flowers.json
+          NOVASPARX_MESH_PATH='fortnitegame/plugins/gamefeatures/savetheworld/content/environments/sets/stw_spring/meshes/foliage/sm_stw_tree_medium.uasset' \
+            dotnet run --project tools/NovaSparx.MeshFixture/NovaSparx.MeshFixture.csproj --configuration Release -- reported-stw-tree.json
+          NOVASPARX_MESH_PATH='fortnitegame/plugins/gamefeatures/stw/stw_horde/content/meshes/sm_stwh_crystalscree01.uasset' \
+            dotnet run --project tools/NovaSparx.MeshFixture/NovaSparx.MeshFixture.csproj --configuration Release -- reported-stw-crystal.json
+
       - name: Build current package ID location index
         env:
           NOVASPARX_CACHE_DIR: /tmp/novasparx-mesh-package-index
