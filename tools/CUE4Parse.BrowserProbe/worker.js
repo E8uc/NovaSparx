@@ -385,7 +385,7 @@ try {
   const liveBase =
     new URL("./live/", globalThis.location.href).toString();
 
-  const args =
+  let args =
     test === "live-buildpatch"
       ? [
           "--live-buildpatch-base=" +
@@ -461,6 +461,32 @@ try {
                   )
               ]
             : [];
+
+  if (meshMode) {
+    const packageId =
+      String(
+        workerUrl.searchParams
+          .get("packageId") ||
+        ""
+      ).trim();
+
+    if (packageId) {
+      args.push(
+        "--resolve-texture-package-id=" +
+        packageId
+      );
+    }
+
+    if (
+      workerUrl.searchParams
+        .get("geometryOnly") ===
+      "1"
+    ) {
+      args.push(
+        "--resolve-texture-geometry-only=1"
+      );
+    }
+  }
 
   const exitCode =
     await runMain(
