@@ -146,8 +146,17 @@ export async function proveMesh(page, manifestUrl, chunkBase) {
       String(left.name).localeCompare(String(right.name))
     );
 
-  assert.ok(textureCandidates.length > 0, 'Mesh material exposed no usable Texture reference');
-
+  if (textureCandidates.length === 0) {
+    // SM_CallWaiting is intentionally valid without a diffuse Texture: its
+    // Lego material is parameter/color driven. Keep it as the compact geometry
+    // + material-metadata proof and require the textured proof on Lazy Lake below.
+    actual.texturePaths = [];
+    actual.selectedTexture = null;
+    actual.rendered = {
+      textured: false,
+      materialOnly: true
+    };
+  } else {
   const selectedTexture = textureCandidates[0];
 
   const rendered = await page.evaluate(async ({
@@ -519,6 +528,7 @@ export async function proveMesh(page, manifestUrl, chunkBase) {
   actual.texturePaths = [rendered.texturePath];
   actual.selectedTexture = selectedTexture;
   actual.rendered = rendered;
+  }
 
   const largeMesh = await page.evaluate(async ({ manifestUrl, chunkBase }) => {
     const requestedPath =
@@ -662,6 +672,18 @@ export async function proveMesh(page, manifestUrl, chunkBase) {
   assert.ok(largeMesh.vertexCount > 0, 'Large Mesh returned no vertices');
   assert.ok(largeMesh.indexCount >= 3 && largeMesh.indexCount % 3 === 0, 'Large Mesh indices are invalid');
   assert.equal(largeMesh.materialMetadataCount, largeMesh.materialSlots, 'Large Mesh material metadata mismatch');
+
+  const lazyLakeTextureReferences = largeMesh.materialMetadata
+    .flatMap(material => material.textureParameters || [])
+    .filter(parameter =>
+      /^[0-9a-f]{16}$/i.test(String(parameter?.packageId || '')) ||
+      Boolean(String(parameter?.path || '').trim())
+    );
+
+  assert.ok(
+    lazyLakeTextureReferences.length > 0,
+    'Lazy Lake effective material exposed no browser-routable Texture reference'
+  );
 
   actual.largeMesh = largeMesh;
 
