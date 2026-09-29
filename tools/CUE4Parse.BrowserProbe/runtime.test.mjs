@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { chromium } from 'playwright';
+import { chromium, webkit } from 'playwright';
 
 const LIVE_MANIFEST_ENDPOINT = 'https://export-service-new.dillyapis.com/v1/manifests';
 const LIVE_CHUNK_BASE = new URL('https://egdownload.fastly-edge.com/Builds/Fortnite/CloudDir/');
@@ -314,8 +314,16 @@ await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 let browser;
 let result;
 try {
-  browser = await chromium.launch({ headless: true });
+  const browserName =
+    String(process.env.PLAYWRIGHT_BROWSER || 'chromium')
+      .toLowerCase();
+  const browserType =
+    browserName === 'webkit'
+      ? webkit
+      : chromium;
+  browser = await browserType.launch({ headless: true });
   const page = await browser.newPage();
+  console.log('PLAYWRIGHT_BROWSER|' + browserName);
   page.on('console', message => { logs.push(message.text()); console.log(message.text()); });
   page.on('pageerror', error => logs.push(`PAGE_ERROR: ${error.stack}`));
   page.on('response', async response => {
