@@ -216,6 +216,32 @@ if (candidates.Length == 0)
 object? selectedPlan =
     null;
 
+var rejectCounts =
+    new Dictionary<string, int>(
+        StringComparer.OrdinalIgnoreCase);
+
+var rejectTraceCount =
+    0;
+
+void Reject(
+    string reason,
+    FIoStoreEntry entry,
+    string detail = "")
+{
+    rejectCounts[reason] =
+        rejectCounts.TryGetValue(
+            reason,
+            out var count)
+            ? count + 1
+            : 1;
+
+    if (rejectTraceCount++ < 24)
+    {
+        Console.WriteLine(
+            $"MESH_RANGE_PLAN_REJECT|{reason}|{entry.Path}|toc={Path.GetFileName(entry.IoStoreReader.Path)}|entrySize={entry.Size}|{detail}");
+    }
+}
+
 foreach (var candidate in
          candidates)
 {
@@ -233,6 +259,10 @@ foreach (var candidate in
         packageSize >
             MaxPackageBytes)
     {
+        Reject(
+            "package-size",
+            entry,
+            $"package={packageSize};toc={candidate.TocBytes}");
         continue;
     }
 
@@ -245,6 +275,10 @@ foreach (var candidate in
             packageBytes.Length >
                 MaxPackageBytes)
         {
+            Reject(
+                "package-read-size",
+                entry,
+                $"read={packageBytes.Length};declared={packageSize}");
             continue;
         }
 
@@ -286,13 +320,24 @@ foreach (var candidate in
                 .Value;
 
         if (root is not UStaticMesh mesh)
+        {
+            Reject(
+                "root-not-staticmesh",
+                entry,
+                $"root={root?.GetType().Name ?? "null"}");
             continue;
+        }
 
         var lods =
             mesh.RenderData?.LODs;
 
         if (lods is null)
+        {
+            Reject(
+                "no-render-data",
+                entry);
             continue;
+        }
 
         var lodIndex =
             Array.FindIndex(
@@ -303,7 +348,13 @@ foreach (var candidate in
                     lod.PositionVertexBuffer.Verts.Length > 0);
 
         if (lodIndex < 0)
+        {
+            Reject(
+                "no-resident-lod",
+                entry,
+                $"lods={lods.Length}");
             continue;
+        }
 
         var lod =
             lods[lodIndex];
@@ -325,6 +376,10 @@ foreach (var candidate in
                 index >=
                 vertices.Length))
         {
+            Reject(
+                "geometry-budget",
+                entry,
+                $"vertices={vertices.Length};indices={indices.Length}");
             continue;
         }
 
@@ -347,6 +402,10 @@ foreach (var candidate in
         if (uv0.Length !=
             vertices.Length * 2)
         {
+            Reject(
+                "uv-count",
+                entry,
+                $"uv={uv0.Length};vertices={vertices.Length}");
             continue;
         }
 
@@ -369,6 +428,9 @@ foreach (var candidate in
                 entry.ChunkId,
                 out var offsetLength))
         {
+            Reject(
+                "chunk-unresolved",
+                entry);
             continue;
         }
 
@@ -379,7 +441,12 @@ foreach (var candidate in
                 .CompressionBlockSize;
 
         if (blockSize == 0)
+        {
+            Reject(
+                "zero-block-size",
+                entry);
             continue;
+        }
 
         var logicalOffset =
             (ulong)
@@ -394,6 +461,10 @@ foreach (var candidate in
                 (ulong)
                 packageBytes.Length)
         {
+            Reject(
+                "logical-length",
+                entry,
+                $"logical={logicalLength};package={packageBytes.Length}");
             continue;
         }
 
@@ -416,6 +487,10 @@ foreach (var candidate in
                 tocName,
                 out var tocManifestFile))
         {
+            Reject(
+                "toc-manifest-missing",
+                entry,
+                $"toc={tocName}");
             continue;
         }
 
@@ -565,6 +640,10 @@ foreach (var candidate in
         if (!valid ||
             blocks.Count == 0)
         {
+            Reject(
+                "block-plan-invalid",
+                entry,
+                $"blocks={blocks.Count};raw={totalRawBytes}");
             continue;
         }
 
@@ -654,8 +733,19 @@ foreach (var candidate in
 }
 
 if (selectedPlan is null)
+{
+    Console.WriteLine(
+        "MESH_RANGE_PLAN_REJECT_SUMMARY|" +
+        string.Join(
+            ",",
+            rejectCounts
+                .OrderByDescending(pair => pair.Value)
+                .ThenBy(pair => pair.Key)
+                .Select(pair => $"{pair.Key}={pair.Value}")));
+
     throw new InvalidDataException(
         $"No browser-safe StaticMesh package in a UTOC larger than {MinLargeTocBytes} bytes produced a valid range plan.");
+}
 
 await File.WriteAllTextAsync(
     outputPath,
