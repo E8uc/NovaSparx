@@ -23,6 +23,9 @@ function installRangeRelayFetch(relayEndpoint) {
   const maxFileBytes =
     64 * 1024 * 1024;
 
+  const maxManifestBytes =
+    64 * 1024 * 1024;
+
   function requestUrl(input) {
     if (typeof input === "string") return input;
     if (input instanceof URL) return input.toString();
@@ -114,6 +117,68 @@ function installRangeRelayFetch(relayEndpoint) {
     }
 
     return total;
+  }
+
+  async function bufferManifestRelay(input, init) {
+    const response =
+      await nativeFetch(
+        input,
+        init
+      );
+
+    if (!response.ok) {
+      return response;
+    }
+
+    const declared =
+      Number(
+        response.headers.get(
+          "content-length"
+        ) || 0
+      );
+
+    if (
+      declared > maxManifestBytes
+    ) {
+      throw new Error(
+        "Manifest relay exceeded the browser byte budget"
+      );
+    }
+
+    const bytes =
+      new Uint8Array(
+        await response.arrayBuffer()
+      );
+
+    if (
+      bytes.byteLength < 32 ||
+      bytes.byteLength >
+        maxManifestBytes
+    ) {
+      throw new Error(
+        "Manifest relay returned an invalid payload"
+      );
+    }
+
+    return new Response(
+      bytes,
+      {
+        status: response.status,
+        headers: {
+          "content-type":
+            response.headers.get(
+              "content-type"
+            ) ||
+            "application/octet-stream",
+          "content-length":
+            String(
+              bytes.byteLength
+            ),
+          "x-novasparx-fetch-source":
+            "manifest-buffer"
+        }
+      }
+    );
   }
 
   async function relayWhole(target, input, init) {
@@ -226,6 +291,19 @@ function installRangeRelayFetch(relayEndpoint) {
           input?.method ||
           "GET"
         ).toUpperCase();
+
+      if (
+        method === "GET" &&
+        target.origin ===
+          relayUrl.origin &&
+        target.pathname ===
+          "/nova-edge/manifest"
+      ) {
+        return bufferManifestRelay(
+          input,
+          init
+        );
+      }
 
       if (
         method !== "GET" ||
