@@ -1,4 +1,5 @@
 // Offline reference capture, never a hosted endpoint. No external rendered images.
+using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text.Json;
 using CUE4Parse.FileProvider;
@@ -22,6 +23,102 @@ var keys = await sources.GetAesKeysAsync(timeout.Token);
 // Without this field the LOD count is read as zero and Nanite starts 4100 bytes early.
 var versions = new VersionContainer(EGame.GAME_UE6_0,
     optionOverrides: new Dictionary<string, bool> { ["StaticMesh.KeepMobileMinLODSettingOnDesktop"] = true });
+
+if (args.Length > 0 && args[0].Equals("--scan-large-tocs", StringComparison.OrdinalIgnoreCase))
+{
+    const long sparseThreshold = 32L * 1024 * 1024;
+    const long structuralLimit = 64L * 1024 * 1024;
+    var rows = new List<object>();
+    long maxRequired = 0;
+    string maxName = string.Empty;
+
+    foreach (var file in manifest.Files
+        .Where(file =>
+            file.FileName.EndsWith(".utoc", StringComparison.OrdinalIgnoreCase))
+        .OrderByDescending(file => file.GetStream().Length))
+    {
+        await using var stream = file.GetStream();
+        if (stream.Length <= sparseThreshold)
+            continue;
+
+        var headerBytes = new byte[FIoStoreTocHeader.SIZE];
+        await stream.ReadExactlyAsync(headerBytes, timeout.Token);
+
+        using var headerArchive = new FByteArchive(
+            file.FileName,
+            headerBytes,
+            versions);
+
+        var header = new FIoStoreTocHeader(headerArchive);
+
+        long required = FIoStoreTocHeader.SIZE;
+        checked
+        {
+            required += (long)header.TocEntryCount * 12;
+            required += (long)header.TocEntryCount * 10;
+
+            if (header.Version >= EIoStoreTocVersion.PerfectHashWithOverflow)
+            {
+                required += (long)header.TocChunkPerfectHashSeedsCount * sizeof(int);
+                required += (long)header.TocChunksWithoutPerfectHashCount * sizeof(int);
+            }
+            else if (header.Version >= EIoStoreTocVersion.PerfectHash)
+            {
+                required += (long)header.TocChunkPerfectHashSeedsCount * sizeof(int);
+            }
+
+            required += (long)header.TocCompressedBlockEntryCount * FIoStoreTocCompressedBlockEntry.SIZE;
+            required += (long)header.EncryptionIVCount * FIoStoreEncryptionIV.Size;
+            required += (long)header.CompressionMethodNameCount * header.CompressionMethodNameLength;
+
+            if (header.ContainerFlags.HasFlag(EIoContainerFlags.Signed))
+            {
+                stream.Position = required;
+                var hashSizeBytes = new byte[sizeof(int)];
+                await stream.ReadExactlyAsync(hashSizeBytes, timeout.Token);
+                var hashSize = BinaryPrimitives.ReadInt32LittleEndian(hashSizeBytes);
+
+                if (hashSize <= 0 || hashSize > 1024 * 1024)
+                    throw new InvalidDataException($"{file.FileName} has invalid signed TOC hash size {hashSize}");
+
+                required += sizeof(int);
+                required += (long)hashSize * 2;
+                required += (long)CUE4Parse.UE4.Objects.Core.Misc.FSHAHash.SIZE *
+                    header.TocCompressedBlockEntryCount;
+            }
+        }
+
+        if (required > maxRequired)
+        {
+            maxRequired = required;
+            maxName = file.FileName;
+        }
+
+        rows.Add(new
+        {
+            file = file.FileName,
+            length = stream.Length,
+            required,
+            entries = header.TocEntryCount,
+            blocks = header.TocCompressedBlockEntryCount,
+            flags = header.ContainerFlags.ToString(),
+            version = header.Version.ToString()
+        });
+
+        Console.WriteLine(
+            $"LARGE_TOC_PREFIX|{file.FileName}|file={stream.Length}|required={required}|entries={header.TocEntryCount}|blocks={header.TocCompressedBlockEntryCount}|flags={header.ContainerFlags}|version={header.Version}");
+    }
+
+    Console.WriteLine(
+        $"LARGE_TOC_SCAN_OK|count={rows.Count}|maxRequired={maxRequired}|maxFile={maxName}|limit={structuralLimit}");
+
+    if (maxRequired > structuralLimit)
+        throw new InvalidDataException(
+            $"Largest structural TOC prefix exceeds browser limit: {maxRequired} > {structuralLimit} ({maxName})");
+
+    return;
+}
+
 using var provider = new StreamedFileProvider("Fortnite", versions, StringComparer.OrdinalIgnoreCase);
 var files = manifest.Files.ToDictionary(f => f.FileName.Replace('\\', '/'), StringComparer.OrdinalIgnoreCase);
 var tocs = new Dictionary<string, byte[]>();
