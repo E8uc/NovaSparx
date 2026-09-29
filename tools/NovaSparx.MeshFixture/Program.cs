@@ -7,6 +7,7 @@ using CUE4Parse.UE4.Assets.Exports.Material;
 using CUE4Parse.UE4.IO;
 using CUE4Parse.UE4.IO.Objects;
 using CUE4Parse.UE4.Objects.UObject;
+using CUE4Parse.UE4.Objects.Core.Misc;
 using CUE4Parse.UE4.Readers;
 using CUE4Parse.UE4.Versions;
 using CUE4Parse_Conversion.Textures;
@@ -26,6 +27,137 @@ using var provider = new StreamedFileProvider("Fortnite", versions, StringCompar
 var files = manifest.Files.ToDictionary(f => f.FileName.Replace('\\', '/'), StringComparer.OrdinalIgnoreCase);
 var tocs = new Dictionary<string, byte[]>();
 var budget = new ReadBudget();
+
+async Task ProbeTocLayoutAsync(string tocName)
+{
+    var file = manifest.Files.Single(
+        f => f.FileName.EndsWith("/" + tocName, StringComparison.OrdinalIgnoreCase));
+
+    await using var stream = file.GetStream();
+
+    var headerBytes = new byte[FIoStoreTocHeader.SIZE];
+    var headerRead = await stream.ReadAtAsync(
+        0,
+        headerBytes,
+        0,
+        headerBytes.Length,
+        timeout.Token);
+
+    if (headerRead != headerBytes.Length)
+        throw new EndOfStreamException(
+            $"TOC layout probe read {headerRead} of {headerBytes.Length} header bytes.");
+
+    using var headerAr = new FByteArchive(
+        tocName + ":header",
+        headerBytes,
+        versions);
+
+    var header = new FIoStoreTocHeader(headerAr);
+
+    if (header.TocHeaderSize != FIoStoreTocHeader.SIZE)
+        throw new InvalidDataException(
+            $"Unexpected TOC header size {header.TocHeaderSize}; expected {FIoStoreTocHeader.SIZE}.");
+
+    if (header.TocCompressedBlockEntrySize != FIoStoreTocCompressedBlockEntry.SIZE)
+        throw new InvalidDataException(
+            $"Unexpected compressed-block entry size {header.TocCompressedBlockEntrySize}; expected {FIoStoreTocCompressedBlockEntry.SIZE}.");
+
+    checked
+    {
+        long offset = FIoStoreTocHeader.SIZE;
+        offset += (long) header.TocEntryCount * 12L; // FIoChunkId
+        offset += (long) header.TocEntryCount * 10L; // FIoOffsetAndLength
+
+        if (header.Version >= EIoStoreTocVersion.PerfectHash)
+            offset += (long) header.TocChunkPerfectHashSeedsCount * sizeof(int);
+
+        if (header.Version >= EIoStoreTocVersion.PerfectHashWithOverflow)
+            offset += (long) header.TocChunksWithoutPerfectHashCount * sizeof(int);
+
+        offset +=
+            (long) header.TocCompressedBlockEntryCount *
+            header.TocCompressedBlockEntrySize;
+
+        offset +=
+            (long) header.EncryptionIVCount *
+            FIoStoreEncryptionIV.Size;
+
+        offset +=
+            (long) header.CompressionMethodNameCount *
+            header.CompressionMethodNameLength;
+
+        var signedBytes = 0L;
+
+        if (header.ContainerFlags.HasFlag(EIoContainerFlags.Signed))
+        {
+            var hashSizeBytes = new byte[sizeof(int)];
+
+            var hashSizeRead = await stream.ReadAtAsync(
+                offset,
+                hashSizeBytes,
+                0,
+                hashSizeBytes.Length,
+                timeout.Token);
+
+            if (hashSizeRead != hashSizeBytes.Length)
+                throw new EndOfStreamException(
+                    $"TOC layout probe could not read signed hash size at {offset}.");
+
+            var hashSize = BitConverter.ToInt32(hashSizeBytes, 0);
+
+            if (hashSize < 0 || hashSize > 1024)
+                throw new InvalidDataException(
+                    $"Invalid TOC signature hash size {hashSize}.");
+
+            signedBytes =
+                sizeof(int) +
+                (long) hashSize * 2L +
+                (long) FSHAHash.SIZE *
+                header.TocCompressedBlockEntryCount;
+
+            offset += signedBytes;
+        }
+
+        var beforeDirectoryIndex = offset;
+
+        if (
+            header.Version >= EIoStoreTocVersion.DirectoryIndex &&
+            header.ContainerFlags.HasFlag(EIoContainerFlags.Indexed) &&
+            header.DirectoryIndexSize > 0)
+        {
+            offset += header.DirectoryIndexSize;
+        }
+
+        var mountPrefixBytes = offset;
+
+        Console.WriteLine(
+            "REAL_TOC_LAYOUT " +
+            JsonSerializer.Serialize(
+                new
+                {
+                    toc = file.FileName,
+                    fullBytes = stream.Length,
+                    tocHeaderSize = header.TocHeaderSize,
+                    tocEntryCount = header.TocEntryCount,
+                    compressionBlockCount = header.TocCompressedBlockEntryCount,
+                    encryptionIvCount = header.EncryptionIVCount,
+                    signedBytes,
+                    directoryIndexBytes = header.DirectoryIndexSize,
+                    beforeDirectoryIndexBytes = beforeDirectoryIndex,
+                    mountPrefixBytes,
+                    bytesAvoided = stream.Length - mountPrefixBytes,
+                    mountPrefixPercent = stream.Length > 0
+                        ? Math.Round(
+                            (double) mountPrefixBytes /
+                            stream.Length *
+                            100.0,
+                            2)
+                        : 0
+                }));
+    }
+}
+
+await ProbeTocLayoutAsync("pakchunk11-WindowsClient.utoc");
 foreach (var name in new[] { "global.utoc", "pakchunk1009-WindowsClient.utoc" })
 {
     var file = manifest.Files.Single(f => f.FileName.EndsWith("/" + name, StringComparison.OrdinalIgnoreCase));

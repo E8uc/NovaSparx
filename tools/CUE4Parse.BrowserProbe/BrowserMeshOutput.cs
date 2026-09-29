@@ -27,7 +27,8 @@ internal static partial class BrowserMeshOutput
         string path,
         CancellationToken token,
         Func<FPackageIndex, string?>? resolveReferencePath = null,
-        Func<FPackageIndex, string?>? resolveReferencePackageId = null)
+        Func<FPackageIndex, string?>? resolveReferencePackageId = null,
+        bool includeMaterials = true)
     {
         var lods = mesh.RenderData?.LODs ?? throw new InvalidDataException("Mesh has no render data");
         var lodIndex = Array.FindIndex(lods, lod => !lod.SkipLod && lod.PositionVertexBuffer!.Verts.Length > 0);
@@ -45,108 +46,137 @@ internal static partial class BrowserMeshOutput
         var sections = lod.Sections.Select(s => new { materialIndex = s.MaterialIndex, firstIndex = s.FirstIndex, numTriangles = s.NumTriangles }).ToArray();
         if (sections.Any(s => s.materialIndex < 0 || (long)s.firstIndex + (long)s.numTriangles * 3 > indices.Length))
             throw new InvalidDataException("Invalid Mesh sections");
-        var materialPaths = mesh.Materials
-            .Select(material => material?.ResolvedObject?.GetPathName() ?? string.Empty)
-            .ToArray();
-        if (materialPaths.Length != mesh.Materials.Length || materialPaths.Any(value => value.Length > 1024))
-            throw new InvalidDataException("Invalid Mesh material paths");
+        string[] materialPaths;
+        MaterialMetadata[] materialMetadata;
 
-        var materialMetadata = mesh.Materials
-            .Select((material, slotIndex) =>
-            {
-                token.ThrowIfCancellationRequested();
+        if (!includeMaterials)
+        {
+            materialPaths =
+                Enumerable
+                    .Repeat(
+                        string.Empty,
+                        mesh.Materials.Length)
+                    .ToArray();
 
-                if (material is null)
-                    throw new InvalidDataException($"Mesh material slot {slotIndex} is null.");
+            materialMetadata =
+                Enumerable
+                    .Range(
+                        0,
+                        mesh.Materials.Length)
+                    .Select(
+                        _ => new MaterialMetadata(
+                            string.Empty,
+                            [],
+                            [],
+                            []))
+                    .ToArray();
+        }
+        else
+        {
+            materialPaths = mesh.Materials
+                .Select(material => material?.ResolvedObject?.GetPathName() ?? string.Empty)
+                .ToArray();
 
-                UMaterialInterface loadedMaterial;
-                try
+            if (materialPaths.Length != mesh.Materials.Length || materialPaths.Any(value => value.Length > 1024))
+                throw new InvalidDataException("Invalid Mesh material paths");
+
+            materialMetadata = mesh.Materials
+                .Select((material, slotIndex) =>
                 {
-                    loadedMaterial = material.Load<UMaterialInterface>()
-                        ?? throw new InvalidDataException(
-                            $"Mesh material slot {slotIndex} loaded no UMaterialInterface export.");
-                }
-                catch (Exception error)
-                {
-                    static string Describe(Exception value)
+                    token.ThrowIfCancellationRequested();
+
+                    if (material is null)
+                        throw new InvalidDataException($"Mesh material slot {slotIndex} is null.");
+
+                    UMaterialInterface loadedMaterial;
+                    try
                     {
-                        var parts = new List<string>();
-                        Exception? current = value;
-                        var depth = 0;
-
-                        while (current is not null && depth++ < 8)
+                        loadedMaterial = material.Load<UMaterialInterface>()
+                            ?? throw new InvalidDataException(
+                                $"Mesh material slot {slotIndex} loaded no UMaterialInterface export.");
+                    }
+                    catch (Exception error)
+                    {
+                        static string Describe(Exception value)
                         {
-                            parts.Add($"{current.GetType().Name}: {current.Message}");
-                            current = current.InnerException;
+                            var parts = new List<string>();
+                            Exception? current = value;
+                            var depth = 0;
+
+                            while (current is not null && depth++ < 8)
+                            {
+                                parts.Add($"{current.GetType().Name}: {current.Message}");
+                                current = current.InnerException;
+                            }
+
+                            return string.Join(" -> ", parts);
                         }
 
-                        return string.Join(" -> ", parts);
+                        throw new InvalidDataException(
+                            $"Mesh material slot {slotIndex} load failed: {Describe(error)}",
+                            error);
                     }
 
-                    throw new InvalidDataException(
-                        $"Mesh material slot {slotIndex} load failed: {Describe(error)}",
-                        error);
-                }
+                    if (loadedMaterial is not UMaterialInstanceConstant instance)
+                        throw new InvalidDataException(
+                            $"Mesh material slot {slotIndex} resolved to {loadedMaterial.ExportType}; expected MaterialInstanceConstant.");
 
-                if (loadedMaterial is not UMaterialInstanceConstant instance)
-                    throw new InvalidDataException(
-                        $"Mesh material slot {slotIndex} resolved to {loadedMaterial.ExportType}; expected MaterialInstanceConstant.");
+                    var textureParameters = instance.TextureParameterValues
+                        .Where(parameter => parameter.ParameterValue is not null)
+                        .Select(parameter =>
+                        {
+                            var reference = parameter.ParameterValue!;
+                            var resolvedPath = reference.ResolvedObject?.GetPathName() ?? string.Empty;
 
-                var textureParameters = instance.TextureParameterValues
-                    .Where(parameter => parameter.ParameterValue is not null)
-                    .Select(parameter =>
+                            if (string.IsNullOrWhiteSpace(resolvedPath) && resolveReferencePath is not null)
+                                resolvedPath = resolveReferencePath(reference) ?? string.Empty;
+
+                            var packageId =
+                                resolveReferencePackageId?.Invoke(reference)
+                                ?? string.Empty;
+
+                            return new TextureParameterMetadata(
+                                parameter.Name,
+                                resolvedPath,
+                                packageId,
+                                reference.Index,
+                                reference.IsImport);
+                        })
+                        .OrderBy(parameter => parameter.Name, StringComparer.OrdinalIgnoreCase)
+                        .ThenBy(parameter => parameter.Index)
+                        .ToArray();
+
+                    var vectorParameters = instance.VectorParameterValues
+                        .Select(parameter => parameter.Name)
+                        .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
+                        .ToArray();
+
+                    var scalarParameters = instance.ScalarParameterValues
+                        .Select(parameter => parameter.Name)
+                        .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
+                        .ToArray();
+
+                    if (textureParameters.Length > 128 ||
+                        vectorParameters.Length > 128 ||
+                        scalarParameters.Length > 256 ||
+                        textureParameters.Any(parameter =>
+                            parameter.Name.Length > 256 ||
+                            parameter.Path.Length > 1024 ||
+                            parameter.PackageId.Length > 16) ||
+                        vectorParameters.Any(name => name.Length > 256) ||
+                        scalarParameters.Any(name => name.Length > 256))
                     {
-                        var reference = parameter.ParameterValue!;
-                        var resolvedPath = reference.ResolvedObject?.GetPathName() ?? string.Empty;
+                        throw new InvalidDataException("Mesh material parameter metadata exceeds browser budget.");
+                    }
 
-                        if (string.IsNullOrWhiteSpace(resolvedPath) && resolveReferencePath is not null)
-                            resolvedPath = resolveReferencePath(reference) ?? string.Empty;
-
-                        var packageId =
-                            resolveReferencePackageId?.Invoke(reference)
-                            ?? string.Empty;
-
-                        return new TextureParameterMetadata(
-                            parameter.Name,
-                            resolvedPath,
-                            packageId,
-                            reference.Index,
-                            reference.IsImport);
-                    })
-                    .OrderBy(parameter => parameter.Name, StringComparer.OrdinalIgnoreCase)
-                    .ThenBy(parameter => parameter.Index)
-                    .ToArray();
-
-                var vectorParameters = instance.VectorParameterValues
-                    .Select(parameter => parameter.Name)
-                    .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
-                    .ToArray();
-
-                var scalarParameters = instance.ScalarParameterValues
-                    .Select(parameter => parameter.Name)
-                    .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
-                    .ToArray();
-
-                if (textureParameters.Length > 128 ||
-                    vectorParameters.Length > 128 ||
-                    scalarParameters.Length > 256 ||
-                    textureParameters.Any(parameter =>
-                        parameter.Name.Length > 256 ||
-                        parameter.Path.Length > 1024 ||
-                        parameter.PackageId.Length > 16) ||
-                    vectorParameters.Any(name => name.Length > 256) ||
-                    scalarParameters.Any(name => name.Length > 256))
-                {
-                    throw new InvalidDataException("Mesh material parameter metadata exceeds browser budget.");
-                }
-
-                return new MaterialMetadata(
-                    loadedMaterial.ExportType,
-                    textureParameters,
-                    vectorParameters,
-                    scalarParameters);
-            })
-            .ToArray();
+                    return new MaterialMetadata(
+                        loadedMaterial.ExportType,
+                        textureParameters,
+                        vectorParameters,
+                        scalarParameters);
+                })
+                .ToArray();
+        }
 
         if (materialMetadata.Length != mesh.Materials.Length)
             throw new InvalidDataException("Mesh material metadata count does not match material slots.");
