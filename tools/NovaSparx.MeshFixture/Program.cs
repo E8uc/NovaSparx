@@ -193,7 +193,16 @@ var global = (IoStoreReader)provider.GetArchive("global.utoc");
 var scripts = global.Read(new FIoChunkId(0, 0, EIoChunkType5.ScriptObjects));
 
 
-var requested = "fortnitegame/plugins/gamefeatures/juno/figurecosmetics/content/props/emote/callwaiting/mesh/sm_callwaiting.uasset";
+var requested =
+    (
+        Environment.GetEnvironmentVariable(
+            "NOVASPARX_MESH_PATH")
+        ??
+        "fortnitegame/plugins/gamefeatures/juno/figurecosmetics/content/props/emote/callwaiting/mesh/sm_callwaiting.uasset"
+    )
+    .Replace('\\', '/')
+    .Trim()
+    .ToLowerInvariant();
 var entry = provider.Files.Values.OfType<FIoStoreEntry>().Single(f =>
     f.IsPackageData && f.Path.Equals(requested, StringComparison.OrdinalIgnoreCase));
 var targetReader = (IoStoreReader)entry.IoStoreReader;
