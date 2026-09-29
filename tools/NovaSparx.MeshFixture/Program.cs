@@ -11,6 +11,7 @@ using CUE4Parse.UE4.Objects.UObject;
 using CUE4Parse.UE4.Readers;
 using CUE4Parse.UE4.Versions;
 using CUE4Parse_Conversion.Textures;
+using EpicManifestParser;
 using Microsoft.Extensions.Logging.Abstractions;
 using NovaSparx.Backend;
 
@@ -36,10 +37,10 @@ if (scanStudioTocs)
             "Fortnite_Studio manifest is unavailable.");
 
     manifest =
-        studio.Value.Manifest;
+        studio.Manifest;
 
     build =
-        studio.Value.Version;
+        studio.Version;
 }
 else
 {
