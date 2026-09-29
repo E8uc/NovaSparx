@@ -51,29 +51,34 @@ if (args.Length > 0 && args[0].Equals("--scan-large-tocs", StringComparison.Ordi
 
         var header = new FIoStoreTocHeader(headerArchive);
 
-        long required = FIoStoreTocHeader.SIZE;
+        long browserRequired = FIoStoreTocHeader.SIZE;
+        long fullRequired;
+        long signatureBytes = 0;
+
         checked
         {
-            required += (long)header.TocEntryCount * 12;
-            required += (long)header.TocEntryCount * 10;
+            browserRequired += (long)header.TocEntryCount * 12;
+            browserRequired += (long)header.TocEntryCount * 10;
 
             if (header.Version >= EIoStoreTocVersion.PerfectHashWithOverflow)
             {
-                required += (long)header.TocChunkPerfectHashSeedsCount * sizeof(int);
-                required += (long)header.TocChunksWithoutPerfectHashCount * sizeof(int);
+                browserRequired += (long)header.TocChunkPerfectHashSeedsCount * sizeof(int);
+                browserRequired += (long)header.TocChunksWithoutPerfectHashCount * sizeof(int);
             }
             else if (header.Version >= EIoStoreTocVersion.PerfectHash)
             {
-                required += (long)header.TocChunkPerfectHashSeedsCount * sizeof(int);
+                browserRequired += (long)header.TocChunkPerfectHashSeedsCount * sizeof(int);
             }
 
-            required += (long)header.TocCompressedBlockEntryCount * FIoStoreTocCompressedBlockEntry.SIZE;
-            required += (long)header.EncryptionIVCount * FIoStoreEncryptionIV.Size;
-            required += (long)header.CompressionMethodNameCount * header.CompressionMethodNameLength;
+            browserRequired += (long)header.TocCompressedBlockEntryCount * FIoStoreTocCompressedBlockEntry.SIZE;
+            browserRequired += (long)header.EncryptionIVCount * FIoStoreEncryptionIV.Size;
+            browserRequired += (long)header.CompressionMethodNameCount * header.CompressionMethodNameLength;
+
+            fullRequired = browserRequired;
 
             if (header.ContainerFlags.HasFlag(EIoContainerFlags.Signed))
             {
-                stream.Position = required;
+                stream.Position = browserRequired;
                 var hashSizeBytes = new byte[sizeof(int)];
                 await stream.ReadExactlyAsync(hashSizeBytes, timeout.Token);
                 var hashSize = BinaryPrimitives.ReadInt32LittleEndian(hashSizeBytes);
@@ -81,16 +86,19 @@ if (args.Length > 0 && args[0].Equals("--scan-large-tocs", StringComparison.Ordi
                 if (hashSize <= 0 || hashSize > 1024 * 1024)
                     throw new InvalidDataException($"{file.FileName} has invalid signed TOC hash size {hashSize}");
 
-                required += sizeof(int);
-                required += (long)hashSize * 2;
-                required += (long)CUE4Parse.UE4.Objects.Core.Misc.FSHAHash.SIZE *
-                    header.TocCompressedBlockEntryCount;
+                signatureBytes =
+                    sizeof(int) +
+                    (long)hashSize * 2 +
+                    (long)CUE4Parse.UE4.Objects.Core.Misc.FSHAHash.SIZE *
+                        header.TocCompressedBlockEntryCount;
+
+                fullRequired += signatureBytes;
             }
         }
 
-        if (required > maxRequired)
+        if (browserRequired > maxRequired)
         {
-            maxRequired = required;
+            maxRequired = browserRequired;
             maxName = file.FileName;
         }
 
@@ -98,7 +106,9 @@ if (args.Length > 0 && args[0].Equals("--scan-large-tocs", StringComparison.Ordi
         {
             file = file.FileName,
             length = stream.Length,
-            required,
+            browserRequired,
+            fullRequired,
+            signatureBytes,
             entries = header.TocEntryCount,
             blocks = header.TocCompressedBlockEntryCount,
             flags = header.ContainerFlags.ToString(),
@@ -106,15 +116,15 @@ if (args.Length > 0 && args[0].Equals("--scan-large-tocs", StringComparison.Ordi
         });
 
         Console.WriteLine(
-            $"LARGE_TOC_PREFIX|{file.FileName}|file={stream.Length}|required={required}|entries={header.TocEntryCount}|blocks={header.TocCompressedBlockEntryCount}|flags={header.ContainerFlags}|version={header.Version}");
+            $"LARGE_TOC_PREFIX|{file.FileName}|file={stream.Length}|browserRequired={browserRequired}|fullRequired={fullRequired}|signatureBytes={signatureBytes}|entries={header.TocEntryCount}|blocks={header.TocCompressedBlockEntryCount}|flags={header.ContainerFlags}|version={header.Version}");
     }
 
     Console.WriteLine(
-        $"LARGE_TOC_SCAN_OK|count={rows.Count}|maxRequired={maxRequired}|maxFile={maxName}|limit={structuralLimit}");
+        $"LARGE_TOC_SCAN_OK|count={rows.Count}|maxBrowserRequired={maxRequired}|maxFile={maxName}|limit={structuralLimit}");
 
     if (maxRequired > structuralLimit)
         throw new InvalidDataException(
-            $"Largest structural TOC prefix exceeds browser limit: {maxRequired} > {structuralLimit} ({maxName})");
+            $"Largest compact browser TOC prefix exceeds browser limit: {maxRequired} > {structuralLimit} ({maxName})");
 
     return;
 }
