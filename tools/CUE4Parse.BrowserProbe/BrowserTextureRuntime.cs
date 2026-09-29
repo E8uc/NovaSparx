@@ -242,14 +242,6 @@ internal static class BrowserTextureRuntime
                     ? new Dictionary<string, bool> { ["StaticMesh.KeepMobileMinLODSettingOnDesktop"] = true }
                     : null);
 
-        var globalToc =
-            await ReadFileAsync(
-                globalTocFile
-                    .GetStream(),
-                MaxTocBytes,
-                "global.utoc",
-                cancellationToken);
-
         var targetTocStream =
             targetTocFile
                 .GetStream();
@@ -520,6 +512,17 @@ internal static class BrowserTextureRuntime
             sparseReader
                 .InitializePreparedContainerHeader();
         }
+
+        // The global TOC is unrelated to target-container structure. Keep it
+        // out of memory until the potentially-large target TOC has already
+        // been parsed into its reader.
+        var globalToc =
+            await ReadFileAsync(
+                globalTocFile
+                    .GetStream(),
+                MaxTocBytes,
+                "global.utoc",
+                cancellationToken);
 
         provider.RegisterVfs(
             new FByteArchive(
