@@ -305,13 +305,30 @@ function installRangeRelayFetch(relayEndpoint) {
         );
       }
 
+      const relayHost =
+        relayAllowedHosts.has(
+          target.hostname.toLowerCase()
+        );
+
+      if (
+        method === "GET" &&
+        relayHost &&
+        target.pathname
+          .toLowerCase()
+          .endsWith(".chunk")
+      ) {
+        return relayWhole(
+          target,
+          input,
+          init
+        );
+      }
+
       if (
         method !== "GET" ||
         target.origin ===
           globalThis.location.origin ||
-        !relayAllowedHosts.has(
-          target.hostname.toLowerCase()
-        )
+        !relayHost
       ) {
         return nativeFetch(input, init);
       }
