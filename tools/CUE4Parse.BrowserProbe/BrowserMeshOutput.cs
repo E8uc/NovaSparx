@@ -92,38 +92,85 @@ internal static partial class BrowserMeshOutput
                     throw new InvalidDataException(
                         $"Mesh material slot {slotIndex} resolved to {loadedMaterial.ExportType}; expected MaterialInstanceConstant.");
 
-                var textureParameters = instance.TextureParameterValues
-                    .Where(parameter => parameter.ParameterValue is not null)
-                    .Select(parameter =>
+                // Match CUE4Parse/FModel material resolution instead of inspecting
+                // only this MaterialInstanceConstant's direct overrides. AllLayers walks
+                // the Parent chain first, applies instance overrides, and adds canonical
+                // fallbacks such as PM_Diffuse for the effective BaseColor texture.
+                var effectiveParameters = new CMaterialParams2();
+                instance.GetParams(
+                    effectiveParameters,
+                    EMaterialDepth.AllLayers);
+
+                TextureParameterMetadata DescribeTexture(
+                    string name,
+                    ILoadableObject reference)
+                {
+                    var resolvedPath = string.Empty;
+                    var packageId = string.Empty;
+                    var index = 0;
+                    var isImport = false;
+
+                    if (reference is FPackageIndex packageReference)
                     {
-                        var reference = parameter.ParameterValue!;
-                        var resolvedPath = reference.ResolvedObject?.GetPathName() ?? string.Empty;
-
-                        if (string.IsNullOrWhiteSpace(resolvedPath) && resolveReferencePath is not null)
-                            resolvedPath = resolveReferencePath(reference) ?? string.Empty;
-
-                        var packageId =
-                            resolveReferencePackageId?.Invoke(reference)
+                        index = packageReference.Index;
+                        isImport = packageReference.IsImport;
+                        resolvedPath =
+                            packageReference.ResolvedObject?.GetPathName()
                             ?? string.Empty;
 
-                        return new TextureParameterMetadata(
-                            parameter.Name,
-                            resolvedPath,
-                            packageId,
-                            reference.Index,
-                            reference.IsImport);
-                    })
+                        if (string.IsNullOrWhiteSpace(resolvedPath) &&
+                            resolveReferencePath is not null)
+                        {
+                            resolvedPath =
+                                resolveReferencePath(packageReference)
+                                ?? string.Empty;
+                        }
+
+                        packageId =
+                            resolveReferencePackageId?.Invoke(packageReference)
+                            ?? string.Empty;
+                    }
+                    else if (reference is FSoftObjectPath softReference)
+                    {
+                        resolvedPath =
+                            softReference.AssetPathName.Text
+                            ?? string.Empty;
+                    }
+
+                    return new TextureParameterMetadata(
+                        name,
+                        resolvedPath,
+                        packageId,
+                        index,
+                        isImport);
+                }
+
+                var textureParameters = effectiveParameters.Textures
+                    .Select(pair =>
+                        DescribeTexture(
+                            pair.Key,
+                            pair.Value))
+                    .Where(parameter =>
+                        !string.IsNullOrWhiteSpace(parameter.Path) ||
+                        !string.IsNullOrWhiteSpace(parameter.PackageId))
+                    .GroupBy(
+                        parameter =>
+                            (
+                                parameter.Name.ToLowerInvariant(),
+                                parameter.Path.ToLowerInvariant(),
+                                parameter.PackageId.ToLowerInvariant()
+                            ))
+                    .Select(group => group.First())
                     .OrderBy(parameter => parameter.Name, StringComparer.OrdinalIgnoreCase)
+                    .ThenBy(parameter => parameter.Path, StringComparer.OrdinalIgnoreCase)
                     .ThenBy(parameter => parameter.Index)
                     .ToArray();
 
-                var vectorParameters = instance.VectorParameterValues
-                    .Select(parameter => parameter.Name)
+                var vectorParameters = effectiveParameters.Colors.Keys
                     .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
                     .ToArray();
 
-                var scalarParameters = instance.ScalarParameterValues
-                    .Select(parameter => parameter.Name)
+                var scalarParameters = effectiveParameters.Scalars.Keys
                     .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
                     .ToArray();
 
