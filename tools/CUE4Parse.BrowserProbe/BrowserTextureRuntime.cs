@@ -632,7 +632,8 @@ internal static class BrowserTextureRuntime
                 .LoadPackage(
                     targetEntry)
                 .GetExport(
-                    objectName);
+                    objectName,
+                    StringComparison.OrdinalIgnoreCase);
 
         if (resolveMesh)
         {
