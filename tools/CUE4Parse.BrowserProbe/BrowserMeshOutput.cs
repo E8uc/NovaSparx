@@ -105,14 +105,10 @@ internal static partial class BrowserMeshOutput
                     var index = 0;
                     var isImport = false;
 
-                    // CUE4Parse 1.2.2 exposes already-loaded UTexture/UUnrealMaterial
-                    // values here; current master exposes ILoadableObject references.
-                    // Keep this adapter source-compatible with both without making
-                    // the browser runtime depend on a version-specific interface type.
-                    if (reference is CUE4Parse.UE4.Assets.Exports.UObject loadedObject)
+                    if (reference is UUnrealMaterial materialReference)
                     {
                         resolvedPath =
-                            loadedObject.GetPathName()
+                            materialReference.GetPathName()
                             ?? string.Empty;
                     }
                     else if (reference is FPackageIndex packageReference)
