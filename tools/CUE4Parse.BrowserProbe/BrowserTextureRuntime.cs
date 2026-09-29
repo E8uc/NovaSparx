@@ -148,12 +148,6 @@ internal static class BrowserTextureRuntime
             throw new InvalidDataException(
                 "The live AES source returned no usable Fortnite keys.");
 
-        var mappingBytes =
-            await GetMappingsBytesAsync(
-                http,
-                mappingsSource,
-                cancellationToken);
-
         var manifestBytes =
             await GetBytesAsync(
                 http,
@@ -583,6 +577,16 @@ internal static class BrowserTextureRuntime
         if (provider.GlobalData is null)
             throw new InvalidDataException(
                 "The live global ScriptObjects chunk did not mount.");
+
+        // Mappings are large (tens of MiB) and are not needed while the
+        // IoStore TOC is being parsed or its sparse chunks are being warmed.
+        // Loading them before ReadTocStructureAsync caused physical mobile
+        // browsers to hit their WASM memory ceiling on large containers.
+        var mappingBytes =
+            await GetMappingsBytesAsync(
+                http,
+                mappingsSource,
+                cancellationToken);
 
         provider.MappingsContainer =
             new BrowserMemoryMappings(
