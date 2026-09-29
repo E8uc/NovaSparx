@@ -27,6 +27,7 @@ internal static class BrowserTextureRuntime
     private const int MaxMappingsBytes = 32 * 1024 * 1024;
     private const int MaxMappingsExpandedBytes = 48 * 1024 * 1024;
     private const int MaxTocBytes = 32 * 1024 * 1024;
+    private const int MaxTocStructureBytes = 64 * 1024 * 1024;
     private const int MaxBlockBytes = 4 * 1024 * 1024;
     private const long MaxSparseBytes = 64L * 1024 * 1024;
     private const int DefaultPreviewSize = 1024;
@@ -2256,12 +2257,12 @@ internal static class BrowserTextureRuntime
             if (required <
                     FIoStoreTocHeader.SIZE ||
                 required >
-                    MaxTocBytes ||
+                    MaxTocStructureBytes ||
                 required >
                     input.Length)
             {
                 throw new InvalidDataException(
-                    $"{name} structural TOC prefix is outside the browser budget: {required} bytes.");
+                    $"{name} structural TOC prefix is outside the browser budget: required={required}, limit={MaxTocStructureBytes}, file={input.Length}, entries={header.TocEntryCount}, blocks={header.TocCompressedBlockEntryCount}, ivs={header.EncryptionIVCount}, methods={header.CompressionMethodNameCount}, flags={header.ContainerFlags}, version={header.Version}.");
             }
 
             var output =
