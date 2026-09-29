@@ -559,6 +559,12 @@ export async function proveMesh(page, manifestUrl, chunkBase) {
           vertexCount: geometry.positions.byteLength / 12,
           indexCount: geometry.indices.byteLength / 4,
           materialSlots: geometry.materialSlotCount,
+          materialPaths: Array.isArray(geometry.materialPaths)
+            ? geometry.materialPaths
+            : [],
+          materialMetadata: Array.isArray(geometry.materialMetadata)
+            ? geometry.materialMetadata
+            : [],
           materialMetadataCount: Array.isArray(geometry.materialMetadata)
             ? geometry.materialMetadata.length
             : -1
