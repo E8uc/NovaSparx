@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Diagnostics.CodeAnalysis;
 using System.IO.Compression;
 using System.Text.Json;
@@ -2201,20 +2202,50 @@ internal static class BrowserTextureRuntime
                 if (header.ContainerFlags.HasFlag(
                         EIoContainerFlags.Signed))
                 {
-                    // CUE4Parse consumes the complete signed-TOC section before
-                    // the directory index: hashSize, TOC signature, block
-                    // signature, then one SHA hash per compression block.
-                    // Reading only the 4-byte hashSize made the sparse archive
-                    // end inside the signature table for signed Fortnite TOCs.
-                    const int signatureHashSize =
-                        FSHAHash.SIZE;
+                    // Match FIoStoreTocResource exactly. The signed section
+                    // starts with a runtime hashSize value, followed by the TOC
+                    // signature, block signature and one FSHAHash per
+                    // compression block. Do not assume hashSize is constant.
+                    if (
+                        required >
+                            input.Length -
+                            sizeof(int))
+                    {
+                        throw new InvalidDataException(
+                            $"{name} signed TOC prefix ends before hashSize.");
+                    }
+
+                    input.Position =
+                        required;
+
+                    var hashSizeBytes =
+                        new byte[
+                            sizeof(int)];
+
+                    await input.ReadExactlyAsync(
+                        hashSizeBytes.AsMemory(),
+                        cancellationToken);
+
+                    var signatureHashSize =
+                        BinaryPrimitives
+                            .ReadInt32LittleEndian(
+                                hashSizeBytes);
+
+                    if (
+                        signatureHashSize <= 0 ||
+                        signatureHashSize >
+                            1024 * 1024)
+                    {
+                        throw new InvalidDataException(
+                            $"{name} uses invalid signed TOC hash size {signatureHashSize}.");
+                    }
 
                     required +=
                         sizeof(int);
 
                     required +=
-                        signatureHashSize *
-                        2L;
+                        (long)signatureHashSize *
+                        2;
 
                     required +=
                         (long)FSHAHash.SIZE *
@@ -2248,6 +2279,9 @@ internal static class BrowserTextureRuntime
             if (output.Length >
                 headerBytes.Length)
             {
+                input.Position =
+                    headerBytes.Length;
+
                 await input.ReadExactlyAsync(
                     output.AsMemory(
                         headerBytes.Length),
