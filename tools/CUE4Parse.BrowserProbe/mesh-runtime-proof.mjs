@@ -440,6 +440,150 @@ export async function proveMesh(page, manifestUrl, chunkBase) {
   actual.selectedTexture = selectedTexture;
   actual.rendered = rendered;
 
+  const largeMesh = await page.evaluate(async ({ manifestUrl, chunkBase }) => {
+    const requestedPath =
+      'fortnitegame/content/environments/apollo/props/lazylakesign/mesh/sm_lazylakelodge_sign.uasset';
+
+    function shardFor(value) {
+      let hash = 2166136261;
+      for (const byte of new TextEncoder().encode(String(value || '').toLowerCase())) {
+        hash = Math.imul(hash ^ byte, 16777619) >>> 0;
+      }
+      return (hash & 255).toString(16).padStart(2, '0');
+    }
+
+    async function readJson(response, label) {
+      if (!response.ok) throw new Error(`${label} returned HTTP ${response.status}`);
+      return JSON.parse(await response.text());
+    }
+
+    const indexManifest = await readJson(
+      await fetch('/location-index/manifest.json', { cache: 'no-store' }),
+      'Location manifest'
+    );
+
+    if (
+      indexManifest.schema !== 'novasparx.asset-locations.v1' ||
+      indexManifest.hash !== 'fnv1a32-low-byte' ||
+      indexManifest.valueProperty !== undefined && indexManifest.valueProperty !== 'toc'
+    ) {
+      throw new Error('Location index schema mismatch');
+    }
+
+    if (typeof DecompressionStream !== 'function') {
+      throw new Error('Browser gzip streaming is unavailable');
+    }
+
+    const shard = shardFor(requestedPath);
+    const response = await fetch(
+      `/location-index/${shard}.json.gz`,
+      { cache: 'no-store' }
+    );
+
+    if (!response.ok) {
+      throw new Error(`Location shard returned HTTP ${response.status}`);
+    }
+
+    const expanded = response.body.pipeThrough(new DecompressionStream('gzip'));
+    const data = JSON.parse(await new Response(expanded).text());
+
+    if (
+      data.schema !== 'novasparx.asset-locations.v1' ||
+      data.valueProperty !== 'toc'
+    ) {
+      throw new Error('Location shard schema mismatch');
+    }
+
+    const toc = data.items?.[requestedPath];
+    if (typeof toc !== 'string' || !/\.utoc$/i.test(toc)) {
+      throw new Error('Lazy Lake Mesh is absent from the current location index');
+    }
+
+    const result = await new Promise((resolve, reject) => {
+      const url = new URL('/worker.js', location.href);
+
+      for (const [key, value] of Object.entries({
+        test: 'resolve-mesh-relay',
+        path: requestedPath,
+        toc,
+        manifest: manifestUrl,
+        chunkBase,
+        relay: new URL('/edge/range', location.href).href
+      })) {
+        url.searchParams.set(key, value);
+      }
+
+      const worker = new Worker(url, { type: 'module' });
+      let geometry = null;
+
+      const finish = (error, value) => {
+        clearTimeout(timer);
+        worker.terminate();
+        error ? reject(error) : resolve(value);
+      };
+
+      const timer = setTimeout(
+        () => finish(new Error('Large Mesh sparse-TOC proof timed out')),
+        180000
+      );
+
+      worker.onerror = event =>
+        finish(new Error(event.message || 'Large Mesh Worker failed'));
+
+      worker.onmessage = ({ data: message }) => {
+        if (message.type === 'error') {
+          finish(new Error(message.error || 'Large Mesh Worker failed'));
+          return;
+        }
+
+        if (message.type === 'mesh') {
+          if (geometry) {
+            finish(new Error('Large Mesh Worker emitted duplicate geometry'));
+            return;
+          }
+
+          geometry = message;
+          return;
+        }
+
+        if (message.type !== 'done') return;
+
+        if (message.exitCode !== 0 || !geometry) {
+          finish(new Error('Large Mesh Worker completed without geometry'));
+          return;
+        }
+
+        finish(null, {
+          path: geometry.path,
+          toc,
+          vertexCount: geometry.positions.byteLength / 12,
+          indexCount: geometry.indices.byteLength / 4,
+          materialSlots: geometry.materialSlotCount,
+          materialMetadataCount: Array.isArray(geometry.materialMetadata)
+            ? geometry.materialMetadata.length
+            : -1
+        });
+      };
+    });
+
+    return result;
+  }, { manifestUrl, chunkBase });
+
+  assert.equal(
+    largeMesh.path.toLowerCase(),
+    'fortnitegame/content/environments/apollo/props/lazylakesign/mesh/sm_lazylakelodge_sign.uasset'
+  );
+  assert.ok(largeMesh.vertexCount > 0, 'Large Mesh returned no vertices');
+  assert.ok(largeMesh.indexCount >= 3 && largeMesh.indexCount % 3 === 0, 'Large Mesh indices are invalid');
+  assert.equal(largeMesh.materialMetadataCount, largeMesh.materialSlots, 'Large Mesh material metadata mismatch');
+
+  actual.largeMesh = largeMesh;
+
+  console.log(
+    'REAL_LARGE_MESH_SPARSE_TOC_PROVEN',
+    JSON.stringify(largeMesh)
+  );
+
   console.log(
     'REAL_MESH_WORKER_PROVEN',
     JSON.stringify(actual)
