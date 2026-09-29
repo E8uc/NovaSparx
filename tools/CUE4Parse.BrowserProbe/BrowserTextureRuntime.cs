@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Diagnostics.CodeAnalysis;
 using System.IO.Compression;
 using System.Text.Json;
@@ -26,6 +27,13 @@ internal static class BrowserTextureRuntime
     private const int MaxMappingsExpandedBytes = 48 * 1024 * 1024;
     private const int MaxTocBytes = 16 * 1024 * 1024;
     private const int MaxBlockBytes = 4 * 1024 * 1024;
+    private const int IoTocHeaderSize = 144;
+    private const int IoChunkIdSize = 12;
+    private const int IoOffsetLengthSize = 10;
+    private const int IoCompressedBlockEntrySize = 12;
+    private const int IoEncryptionIvSize = 12;
+    private const int MaxMeshTocLookupBytes = 32 * 1024 * 1024;
+    private const int MaxMeshSyntheticBlocks = 4096;
     private const long MaxSparseBytes = 64L * 1024 * 1024;
     private const int DefaultPreviewSize = 1024;
     private const int MaxPreviewSize = 2048;
@@ -56,7 +64,8 @@ internal static class BrowserTextureRuntime
         string aesApiUrl,
         int maxPreviewSize,
         CancellationToken cancellationToken,
-        bool resolveMesh = false)
+        bool resolveMesh = false,
+        string? meshPackageId = null)
     {
         if (!OperatingSystem.IsBrowser())
             throw new PlatformNotSupportedException(
@@ -91,6 +100,20 @@ internal static class BrowserTextureRuntime
         {
             throw new InvalidDataException(
                 "NovaSparx Texture runtime requires an exact IoStore .utoc path.");
+        }
+
+        ulong meshPackageIdValue = 0;
+        if (resolveMesh &&
+            (string.IsNullOrWhiteSpace(meshPackageId) ||
+             meshPackageId.Length != 16 ||
+             !ulong.TryParse(
+                 meshPackageId,
+                 System.Globalization.NumberStyles.HexNumber,
+                 System.Globalization.CultureInfo.InvariantCulture,
+                 out meshPackageIdValue)))
+        {
+            throw new InvalidDataException(
+                "NovaSparx Mesh runtime requires an exact 16-digit package ID.");
         }
 
         maxPreviewSize =
@@ -242,13 +265,31 @@ internal static class BrowserTextureRuntime
                 "global.utoc",
                 cancellationToken);
 
-        var targetToc =
-            await ReadFileAsync(
+        byte[] targetToc;
+
+        if (resolveMesh)
+        {
+            await using var targetTocStream =
                 targetTocFile
-                    .GetStream(),
-                MaxTocBytes,
-                targetTocFile.FileName,
-                cancellationToken);
+                    .GetStream();
+
+            targetToc =
+                await BuildMeshMiniTocAsync(
+                    targetTocStream,
+                    targetTocFile.FileName,
+                    meshPackageIdValue,
+                    cancellationToken);
+        }
+        else
+        {
+            targetToc =
+                await ReadFileAsync(
+                    targetTocFile
+                        .GetStream(),
+                    MaxTocBytes,
+                    targetTocFile.FileName,
+                    cancellationToken);
+        }
 
         var versions =
             new VersionContainer(
@@ -343,71 +384,116 @@ internal static class BrowserTextureRuntime
                 targetReader,
                 keys);
 
-        if (targetReader.IsEncrypted)
+        FIoStoreEntry targetEntry;
+        string canonicalPath;
+
+        if (resolveMesh)
         {
-            if (targetKey is null)
+            if (targetReader.IsEncrypted &&
+                targetKey is null)
             {
                 throw new InvalidDataException(
                     $"No live AES key matched target container GUID {targetReader.EncryptionKeyGuid}.");
             }
 
-            var mounted =
-                await provider
-                    .SubmitKeyAsync(
-                        targetReader
-                            .EncryptionKeyGuid,
-                        targetKey);
+            targetReader.AesKey =
+                targetKey;
 
-            if (mounted < 1)
+            var exportChunkIndex =
+                Array.FindIndex(
+                    targetReader
+                        .TocResource
+                        .ChunkIds,
+                    chunk =>
+                        chunk.ChunkId ==
+                            meshPackageIdValue &&
+                        chunk.ChunkType ==
+                            (byte)EIoChunkType5
+                                .ExportBundleData);
+
+            if (exportChunkIndex < 0)
             {
                 throw new InvalidDataException(
-                    "The target IoStore directory index did not mount.");
+                    $"The mini IoStore metadata does not contain Mesh package {meshPackageId}.");
             }
+
+            targetEntry =
+                new FIoStoreEntry(
+                    targetReader,
+                    cleanPath,
+                    checked((uint)exportChunkIndex));
+
+            canonicalPath =
+                cleanPath;
         }
         else
         {
-            var mounted =
-                await provider
-                    .MountAsync();
+            if (targetReader.IsEncrypted)
+            {
+                if (targetKey is null)
+                {
+                    throw new InvalidDataException(
+                        $"No live AES key matched target container GUID {targetReader.EncryptionKeyGuid}.");
+                }
 
-            if (mounted < 1)
+                var mounted =
+                    await provider
+                        .SubmitKeyAsync(
+                            targetReader
+                                .EncryptionKeyGuid,
+                            targetKey);
+
+                if (mounted < 1)
+                {
+                    throw new InvalidDataException(
+                        "The target IoStore directory index did not mount.");
+                }
+            }
+            else
+            {
+                var mounted =
+                    await provider
+                        .MountAsync();
+
+                if (mounted < 1)
+                {
+                    throw new InvalidDataException(
+                        "The target IoStore directory index did not mount.");
+                }
+            }
+
+            cancellationToken
+                .ThrowIfCancellationRequested();
+
+            var targetMatches =
+                provider.Files.Values
+                    .OfType<FIoStoreEntry>()
+                    .Where(
+                        file =>
+                            file.IsPackageData &&
+                            ReferenceEquals(
+                                file.IoStoreReader,
+                                targetReader) &&
+                            NormalizeAssetPath(
+                                    file.Path)
+                                .Equals(
+                                    cleanPath,
+                                    StringComparison.OrdinalIgnoreCase))
+                    .ToArray();
+
+            if (targetMatches.Length != 1)
             {
                 throw new InvalidDataException(
-                    "The target IoStore directory index did not mount.");
+                    $"Expected exactly one package-data IoStore entry for {cleanPath} in {targetReader.Name}; found {targetMatches.Length}.");
             }
+
+            targetEntry =
+                targetMatches[0];
+
+            canonicalPath =
+                NormalizeAssetPath(
+                    targetEntry.Path);
         }
-
-        cancellationToken
-            .ThrowIfCancellationRequested();
-
-        var targetMatches =
-            provider.Files.Values
-                .OfType<FIoStoreEntry>()
-                .Where(
-                    file =>
-                        file.IsPackageData &&
-                        ReferenceEquals(
-                            file.IoStoreReader,
-                            targetReader) &&
-                        NormalizeAssetPath(
-                                file.Path)
-                            .Equals(
-                                cleanPath,
-                                StringComparison.OrdinalIgnoreCase))
-                .ToArray();
-
-        if (targetMatches.Length != 1)
-        {
-            throw new InvalidDataException(
-                $"Expected exactly one package-data IoStore entry for {cleanPath} in {targetReader.Name}; found {targetMatches.Length}.");
-        }
-
-        var targetEntry =
-            targetMatches[0];
-
-        var canonicalPath =
-            NormalizeAssetPath(
-                targetEntry.Path);
 
         var targetChunkIds =
             targetReader.TocResource
@@ -547,12 +633,67 @@ internal static class BrowserTextureRuntime
             Path.GetFileNameWithoutExtension(
                 canonicalPath);
 
-        var rootObject =
-            provider
-                .LoadPackage(
-                    targetEntry)
-                .GetExport(
-                    objectName);
+        UObject rootObject;
+
+        if (resolveMesh)
+        {
+            FArchive? OpenPackagePayload(
+                EIoChunkType5 chunkType,
+                string suffix)
+            {
+                var chunkIndex =
+                    Array.FindIndex(
+                        targetReader
+                            .TocResource
+                            .ChunkIds,
+                        chunk =>
+                            chunk.ChunkId ==
+                                meshPackageIdValue &&
+                            chunk.ChunkType ==
+                                (byte)chunkType);
+
+                if (chunkIndex < 0)
+                    return null;
+
+                var payloadEntry =
+                    new FIoStoreEntry(
+                        targetReader,
+                        canonicalPath +
+                            suffix,
+                        checked((uint)chunkIndex));
+
+                return payloadEntry
+                    .CreateReader();
+            }
+
+            var directPackage =
+                new IoPackage(
+                    targetEntry
+                        .CreateReader(),
+                    targetReader
+                        .ContainerHeader,
+                    _ => OpenPackagePayload(
+                        EIoChunkType5.BulkData,
+                        ".ubulk"),
+                    _ => OpenPackagePayload(
+                        EIoChunkType5.OptionalBulkData,
+                        ".uptnl"),
+                    provider);
+
+            rootObject =
+                directPackage
+                    .GetExport(
+                        objectName);
+        }
+        else
+        {
+            rootObject =
+                provider
+                    .LoadPackage(
+                        targetEntry)
+                    .GetExport(
+                        objectName);
+        }
 
         if (resolveMesh)
         {
@@ -562,6 +703,24 @@ internal static class BrowserTextureRuntime
 
             if (mesh.Owner is not IoPackage meshPackage)
                 throw new InvalidDataException("StaticMesh owner is not an IoStore package.");
+
+            BrowserMeshOutput.Emit(
+                mesh,
+                canonicalPath,
+                cancellationToken,
+                includeMaterialMetadata:
+                    false);
+
+            var sparseBytes =
+                sparse.Values
+                    .Sum(
+                        backing =>
+                            backing.StoredBytes);
+
+            Console.WriteLine(
+                $"RUNTIME_MESH_MINI_TOC_OK|{canonicalPath}|package={meshPackageId}|toc={targetToc.Length}|sparse={sparseBytes}");
+
+            return;
 
             var containerHeader =
                 targetReader.ContainerHeader
@@ -973,6 +1132,735 @@ internal static class BrowserTextureRuntime
 
         throw new NotSupportedException(
             $"Decoded browser Texture format {pixelFormat} is not supported yet.");
+    }
+
+    private sealed record MeshTocChunk(
+        byte[] ChunkIdBytes,
+        ulong Offset,
+        ulong Length,
+        int FirstBlock,
+        int LastBlock);
+
+    private static async Task<byte[]> BuildMeshMiniTocAsync(
+        Stream source,
+        string label,
+        ulong packageId,
+        CancellationToken cancellationToken)
+    {
+        static uint U32(
+            byte[] bytes,
+            int offset) =>
+            BinaryPrimitives.ReadUInt32LittleEndian(
+                bytes.AsSpan(
+                    offset,
+                    4));
+
+        static ulong U64(
+            byte[] bytes,
+            int offset) =>
+            BinaryPrimitives.ReadUInt64LittleEndian(
+                bytes.AsSpan(
+                    offset,
+                    8));
+
+        static ulong U40(
+            ReadOnlySpan<byte> bytes) =>
+            ((ulong)bytes[0] << 32) |
+            ((ulong)bytes[1] << 24) |
+            ((ulong)bytes[2] << 16) |
+            ((ulong)bytes[3] << 8) |
+            bytes[4];
+
+        static void WriteU40(
+            Span<byte> bytes,
+            ulong value)
+        {
+            if (value > 0xffffffffffUL)
+                throw new InvalidDataException(
+                    "Synthetic IoStore offset exceeds 40-bit storage.");
+
+            bytes[0] =
+                (byte)(value >> 32);
+            bytes[1] =
+                (byte)(value >> 24);
+            bytes[2] =
+                (byte)(value >> 16);
+            bytes[3] =
+                (byte)(value >> 8);
+            bytes[4] =
+                (byte)value;
+        }
+
+        static async Task<byte[]> ReadAtAsync(
+            Stream stream,
+            long offset,
+            int count,
+            string name,
+            CancellationToken token)
+        {
+            if (count < 0 ||
+                count >
+                    MaxMeshTocLookupBytes)
+            {
+                throw new InvalidDataException(
+                    $"{name} metadata range exceeds the browser budget.");
+            }
+
+            var output =
+                new byte[
+                    count];
+
+            var read =
+                await stream.ReadAtAsync(
+                    offset,
+                    output,
+                    0,
+                    count,
+                    token);
+
+            if (read != count)
+            {
+                throw new EndOfStreamException(
+                    $"{name} metadata range was truncated: expected {count}, got {read}.");
+            }
+
+            return output;
+        }
+
+        var header =
+            await ReadAtAsync(
+                source,
+                0,
+                IoTocHeaderSize,
+                label,
+                cancellationToken);
+
+        if (!header
+                .AsSpan(
+                    0,
+                    16)
+                .SequenceEqual(
+                    FIoStoreTocHeader
+                        .TOC_MAGIC))
+        {
+            throw new InvalidDataException(
+                $"{label} has invalid IoStore magic.");
+        }
+
+        var version =
+            header[16];
+
+        var headerSize =
+            checked((int)U32(
+                header,
+                20));
+
+        var entryCount =
+            checked((int)U32(
+                header,
+                24));
+
+        var blockCount =
+            checked((int)U32(
+                header,
+                28));
+
+        var blockEntrySize =
+            checked((int)U32(
+                header,
+                32));
+
+        var methodCount =
+            checked((int)U32(
+                header,
+                36));
+
+        var methodNameLength =
+            checked((int)U32(
+                header,
+                40));
+
+        var compressionBlockSize =
+            U32(
+                header,
+                44);
+
+        var containerId =
+            U64(
+                header,
+                56);
+
+        var originalFlags =
+            (EIoContainerFlags)
+                header[80];
+
+        var encryptionMethod =
+            (EIoEncryptionMethod)
+                header[81];
+
+        var seedCount =
+            version >=
+                (byte)EIoStoreTocVersion
+                    .PerfectHash
+                ? checked((int)U32(
+                    header,
+                    84))
+                : 0;
+
+        var overflowCount =
+            version >=
+                (byte)EIoStoreTocVersion
+                    .PerfectHashWithOverflow
+                ? checked((int)U32(
+                    header,
+                    96))
+                : 0;
+
+        var ivCount =
+            version >=
+                (byte)EIoStoreTocVersion
+                    .ContainerEncryptionMethod
+                ? checked((int)U32(
+                    header,
+                    104))
+                : 0;
+
+        if (headerSize !=
+                IoTocHeaderSize ||
+            blockEntrySize !=
+                IoCompressedBlockEntrySize ||
+            entryCount <= 0 ||
+            blockCount <= 0 ||
+            compressionBlockSize <= 0 ||
+            methodCount < 0 ||
+            methodNameLength < 0)
+        {
+            throw new InvalidDataException(
+                $"{label} uses unsupported IoStore metadata.");
+        }
+
+        var chunkIdsOffset =
+            (long)headerSize;
+
+        var offsetsOffset =
+            checked(
+                chunkIdsOffset +
+                (long)entryCount *
+                IoChunkIdSize);
+
+        var seedsOffset =
+            checked(
+                offsetsOffset +
+                (long)entryCount *
+                IoOffsetLengthSize);
+
+        var overflowOffset =
+            checked(
+                seedsOffset +
+                (long)seedCount *
+                sizeof(int));
+
+        var blocksOffset =
+            checked(
+                overflowOffset +
+                (long)overflowCount *
+                sizeof(int));
+
+        if (blocksOffset >
+            MaxMeshTocLookupBytes)
+        {
+            throw new InvalidDataException(
+                $"{label} package lookup table exceeds the browser budget: {blocksOffset} bytes.");
+        }
+
+        var lookup =
+            await ReadAtAsync(
+                source,
+                0,
+                checked((int)blocksOffset),
+                label,
+                cancellationToken);
+
+        var chunks =
+            new List<MeshTocChunk>();
+
+        var neededBlocks =
+            new SortedSet<int>();
+
+        for (
+            var index = 0;
+            index < entryCount;
+            index++)
+        {
+            var chunkOffset =
+                checked(
+                    headerSize +
+                    index *
+                    IoChunkIdSize);
+
+            var chunkValue =
+                U64(
+                    lookup,
+                    chunkOffset);
+
+            var chunkType =
+                lookup[
+                    chunkOffset +
+                    11];
+
+            var isPackage =
+                chunkValue ==
+                    packageId &&
+                chunkType is
+                    (byte)EIoChunkType5.ExportBundleData or
+                    (byte)EIoChunkType5.BulkData or
+                    (byte)EIoChunkType5.OptionalBulkData or
+                    (byte)EIoChunkType5.MemoryMappedBulkData;
+
+            var isContainerHeader =
+                chunkValue ==
+                    containerId &&
+                chunkType ==
+                    (byte)EIoChunkType5.ContainerHeader;
+
+            if (!isPackage &&
+                !isContainerHeader)
+            {
+                continue;
+            }
+
+            var offsetLengthOffset =
+                checked(
+                    (int)offsetsOffset +
+                    index *
+                    IoOffsetLengthSize);
+
+            var logicalOffset =
+                U40(
+                    lookup.AsSpan(
+                        offsetLengthOffset,
+                        5));
+
+            var logicalLength =
+                U40(
+                    lookup.AsSpan(
+                        offsetLengthOffset +
+                        5,
+                        5));
+
+            if (logicalLength == 0)
+                continue;
+
+            var firstBlock =
+                checked((int)(
+                    logicalOffset /
+                    compressionBlockSize));
+
+            var lastBlock =
+                checked((int)(
+                    (logicalOffset +
+                     logicalLength -
+                     1) /
+                    compressionBlockSize));
+
+            if (firstBlock < 0 ||
+                lastBlock < firstBlock ||
+                lastBlock >= blockCount)
+            {
+                throw new InvalidDataException(
+                    $"{label} contains invalid Mesh chunk block bounds.");
+            }
+
+            for (
+                var block = firstBlock;
+                block <= lastBlock;
+                block++)
+            {
+                neededBlocks.Add(
+                    block);
+            }
+
+            chunks.Add(
+                new MeshTocChunk(
+                    lookup
+                        .AsSpan(
+                            chunkOffset,
+                            IoChunkIdSize)
+                        .ToArray(),
+                    logicalOffset,
+                    logicalLength,
+                    firstBlock,
+                    lastBlock));
+        }
+
+        if (!chunks.Any(
+                chunk =>
+                    chunk.ChunkIdBytes[11] ==
+                    (byte)EIoChunkType5
+                        .ExportBundleData))
+        {
+            throw new InvalidDataException(
+                $"{label} does not contain Mesh package {packageId:x16}.");
+        }
+
+        if (!chunks.Any(
+                chunk =>
+                    chunk.ChunkIdBytes[11] ==
+                    (byte)EIoChunkType5
+                        .ContainerHeader))
+        {
+            throw new InvalidDataException(
+                $"{label} does not contain its ContainerHeader chunk.");
+        }
+
+        if (neededBlocks.Count <= 0 ||
+            neededBlocks.Count >
+                MaxMeshSyntheticBlocks)
+        {
+            throw new InvalidDataException(
+                $"{label} Mesh block count is outside the browser budget: {neededBlocks.Count}.");
+        }
+
+        var selectedBlocks =
+            neededBlocks
+                .ToArray();
+
+        var blockMap =
+            selectedBlocks
+                .Select(
+                    (sourceIndex, syntheticIndex) =>
+                        new
+                        {
+                            sourceIndex,
+                            syntheticIndex
+                        })
+                .ToDictionary(
+                    item =>
+                        item.sourceIndex,
+                    item =>
+                        item.syntheticIndex);
+
+        var rawBlocks =
+            new Dictionary<
+                int,
+                byte[]>();
+
+        var rawIvs =
+            new Dictionary<
+                int,
+                byte[]>();
+
+        var blocksByteOffset =
+            blocksOffset;
+
+        var ivByteOffset =
+            checked(
+                blocksByteOffset +
+                (long)blockCount *
+                blockEntrySize);
+
+        var hasCtr =
+            encryptionMethod ==
+                EIoEncryptionMethod.AES_CTR;
+
+        var methodByteOffset =
+            checked(
+                ivByteOffset +
+                (long)ivCount *
+                IoEncryptionIvSize);
+
+        for (
+            var cursor = 0;
+            cursor <
+                selectedBlocks.Length;)
+        {
+            var runStart =
+                selectedBlocks[
+                    cursor];
+
+            var runEnd =
+                runStart;
+
+            while (
+                cursor + 1 <
+                    selectedBlocks.Length &&
+                selectedBlocks[
+                    cursor + 1] ==
+                    runEnd + 1)
+            {
+                cursor++;
+                runEnd++;
+            }
+
+            var runCount =
+                runEnd -
+                runStart +
+                1;
+
+            var blockBytes =
+                await ReadAtAsync(
+                    source,
+                    blocksByteOffset +
+                        (long)runStart *
+                        blockEntrySize,
+                    checked(
+                        runCount *
+                        blockEntrySize),
+                    label,
+                    cancellationToken);
+
+            for (
+                var item = 0;
+                item < runCount;
+                item++)
+            {
+                rawBlocks[
+                    runStart +
+                    item] =
+                    blockBytes
+                        .AsSpan(
+                            item *
+                                blockEntrySize,
+                            blockEntrySize)
+                        .ToArray();
+            }
+
+            if (hasCtr)
+            {
+                if (ivCount <
+                    blockCount)
+                {
+                    throw new InvalidDataException(
+                        $"{label} AES-CTR IV table is incomplete.");
+                }
+
+                var ivBytes =
+                    await ReadAtAsync(
+                        source,
+                        ivByteOffset +
+                            (long)runStart *
+                            IoEncryptionIvSize,
+                        checked(
+                            runCount *
+                            IoEncryptionIvSize),
+                        label,
+                        cancellationToken);
+
+                for (
+                    var item = 0;
+                    item < runCount;
+                    item++)
+                {
+                    rawIvs[
+                        runStart +
+                        item] =
+                        ivBytes
+                            .AsSpan(
+                                item *
+                                    IoEncryptionIvSize,
+                                IoEncryptionIvSize)
+                            .ToArray();
+                }
+            }
+
+            cursor++;
+        }
+
+        var methodBytesLength =
+            checked(
+                methodCount *
+                methodNameLength);
+
+        var methodBytes =
+            methodBytesLength == 0
+                ? []
+                : await ReadAtAsync(
+                    source,
+                    methodByteOffset,
+                    methodBytesLength,
+                    label,
+                    cancellationToken);
+
+        var syntheticHeader =
+            header.ToArray();
+
+        BinaryPrimitives
+            .WriteUInt32LittleEndian(
+                syntheticHeader
+                    .AsSpan(
+                        24,
+                        4),
+                checked((uint)chunks.Count));
+
+        BinaryPrimitives
+            .WriteUInt32LittleEndian(
+                syntheticHeader
+                    .AsSpan(
+                        28,
+                        4),
+                checked((uint)selectedBlocks.Length));
+
+        BinaryPrimitives
+            .WriteUInt32LittleEndian(
+                syntheticHeader
+                    .AsSpan(
+                        48,
+                        4),
+                0);
+
+        syntheticHeader[80] =
+            (byte)(
+                originalFlags &
+                ~(
+                    EIoContainerFlags.Signed |
+                    EIoContainerFlags.Indexed |
+                    EIoContainerFlags.OnDemand));
+
+        BinaryPrimitives
+            .WriteUInt32LittleEndian(
+                syntheticHeader
+                    .AsSpan(
+                        84,
+                        4),
+                0);
+
+        BinaryPrimitives
+            .WriteUInt32LittleEndian(
+                syntheticHeader
+                    .AsSpan(
+                        96,
+                        4),
+                0);
+
+        if (version >=
+            (byte)EIoStoreTocVersion
+                .AddedSourceHashes)
+        {
+            BinaryPrimitives
+                .WriteUInt32LittleEndian(
+                    syntheticHeader
+                        .AsSpan(
+                            100,
+                            4),
+                    0);
+        }
+
+        if (version >=
+            (byte)EIoStoreTocVersion
+                .ContainerEncryptionMethod)
+        {
+            BinaryPrimitives
+                .WriteUInt32LittleEndian(
+                    syntheticHeader
+                        .AsSpan(
+                            104,
+                            4),
+                    hasCtr
+                        ? checked((uint)selectedBlocks.Length)
+                        : 0);
+        }
+
+        using var output =
+            new MemoryStream();
+
+        output.Write(
+            syntheticHeader);
+
+        foreach (
+            var chunk in chunks)
+        {
+            output.Write(
+                chunk.ChunkIdBytes);
+        }
+
+        foreach (
+            var chunk in chunks)
+        {
+            var syntheticFirstBlock =
+                blockMap[
+                    chunk
+                        .FirstBlock];
+
+            for (
+                var sourceBlock =
+                    chunk.FirstBlock;
+                sourceBlock <=
+                    chunk.LastBlock;
+                sourceBlock++)
+            {
+                var expected =
+                    syntheticFirstBlock +
+                    sourceBlock -
+                    chunk.FirstBlock;
+
+                if (blockMap[
+                        sourceBlock] !=
+                    expected)
+                {
+                    throw new InvalidDataException(
+                        "Synthetic Mesh block mapping is not contiguous.");
+                }
+            }
+
+            var logicalOffset =
+                checked(
+                    (ulong)syntheticFirstBlock *
+                    compressionBlockSize +
+                    chunk.Offset %
+                    compressionBlockSize);
+
+            Span<byte> offsetLength =
+                stackalloc byte[
+                    IoOffsetLengthSize];
+
+            WriteU40(
+                offsetLength[..5],
+                logicalOffset);
+
+            WriteU40(
+                offsetLength[5..],
+                chunk.Length);
+
+            output.Write(
+                offsetLength);
+        }
+
+        foreach (
+            var sourceBlock in
+                selectedBlocks)
+        {
+            output.Write(
+                rawBlocks[
+                    sourceBlock]);
+        }
+
+        if (hasCtr)
+        {
+            foreach (
+                var sourceBlock in
+                    selectedBlocks)
+            {
+                output.Write(
+                    rawIvs[
+                        sourceBlock]);
+            }
+        }
+
+        output.Write(
+            methodBytes);
+
+        if (output.Length >
+            MaxMeshTocLookupBytes)
+        {
+            throw new InvalidDataException(
+                $"Synthetic Mesh IoStore metadata exceeds the browser budget: {output.Length} bytes.");
+        }
+
+        Console.WriteLine(
+            $"MESH_MINI_TOC|{label}|entries={chunks.Count}|blocks={selectedBlocks.Length}|bytes={output.Length}");
+
+        return output
+            .ToArray();
     }
 
     private static async Task WarmChunksAsync(
