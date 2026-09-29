@@ -192,6 +192,7 @@ var materialMetadata = mesh.Materials
 string HashFloat(float[] values) { var bytes = new byte[values.Length * 4]; Buffer.BlockCopy(values, 0, bytes, 0, bytes.Length); return Hash(bytes); }
 var indexBytes = new byte[indices.Length * 4]; Buffer.BlockCopy(indices, 0, indexBytes, 0, indexBytes.Length);
 var output = new { build, path = entry.Path, containerToc = entry.IoStoreReader.Path,
+    packageId = entry.ChunkId.AsPackageId().id.ToString("x16"),
     rootType = rootObject.ExportType, lodIndex, vertexCount = vertices.Length, indexCount = indices.Length,
     positionsSha256 = HashFloat(positions), indicesSha256 = Hash(indexBytes), uv0Sha256 = HashFloat(uv0), sections,
     materialSlots = mesh.Materials.Length, materialPaths, materialMetadata, logicalCasBytesRead = budget.Bytes,
