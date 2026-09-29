@@ -13,7 +13,7 @@ using NovaSparx.Backend;
 const long MinLargeTocBytes = 16L * 1024 * 1024;
 const int MaxPackageBytes = 32 * 1024 * 1024;
 const long MaxPlannedRawBytes = 64L * 1024 * 1024;
-const int MaxCandidateAttempts = 96;
+const int MaxCandidateAttempts = 320;
 
 var outputPath =
     Path.GetFullPath(
@@ -168,6 +168,60 @@ long TocLength(string tocName)
     return length;
 }
 
+static int CandidateScore(
+    FIoStoreEntry entry)
+{
+    var path =
+        Normalize(
+            entry.Path)
+            .ToLowerInvariant();
+
+    if (
+        path.Contains("/textures/") ||
+        path.Contains("/materials/") ||
+        path.Contains("/curves/") ||
+        path.Contains("/audio/") ||
+        path.Contains("/soundclasses/") ||
+        path.Contains("/vfx/") ||
+        path.Contains("physicsasset") ||
+        path.Contains("foliagetype"))
+    {
+        return -10_000;
+    }
+
+    var score = 0;
+
+    if (path.Contains("/meshes/"))
+        score += 200;
+
+    if (path.Contains("/props/"))
+        score += 120;
+
+    if (path.Contains("/environments/"))
+        score += 60;
+
+    if (path.Contains("/weapons/"))
+        score += 50;
+
+    if (path.Contains("/vehicles/"))
+        score += 40;
+
+    var size =
+        checked((long)
+            entry.Size);
+
+    if (size >= 2 * 1024)
+        score += 40;
+
+    if (size >= 8 * 1024)
+        score += 40;
+
+    if (size > MaxPackageBytes)
+        score -= 500;
+
+    return score;
+}
+
 var candidates =
     provider.Files.Values
         .OfType<FIoStoreEntry>()
@@ -194,15 +248,24 @@ var candidates =
                 TocName = tocName,
                 TocBytes =
                     TocLength(
-                        tocName)
+                        tocName),
+                Score =
+                    CandidateScore(
+                        entry)
             };
         })
         .Where(candidate =>
             candidate.TocBytes >
-                MinLargeTocBytes)
-        .OrderBy(candidate =>
-            checked((long)
-                candidate.Entry.Size))
+                MinLargeTocBytes &&
+            candidate.Score >
+                -10_000)
+        .OrderByDescending(candidate =>
+            candidate.Score)
+        .ThenBy(candidate =>
+            Math.Abs(
+                checked((long)
+                    candidate.Entry.Size) -
+                64 * 1024))
         .ThenByDescending(candidate =>
             candidate.TocBytes)
         .Take(
