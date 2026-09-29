@@ -98,46 +98,18 @@ internal static partial class BrowserMeshOutput
 
                 TextureParameterMetadata DescribeTexture(
                     string name,
-                    ILoadableObject reference)
+                    UUnrealMaterial reference)
                 {
-                    var resolvedPath = string.Empty;
-                    var packageId = string.Empty;
-                    var index = 0;
-                    var isImport = false;
-
-                    if (reference is FPackageIndex packageReference)
-                    {
-                        index = packageReference.Index;
-                        isImport = packageReference.IsImport;
-                        resolvedPath =
-                            packageReference.ResolvedObject?.GetPathName()
-                            ?? string.Empty;
-
-                        if (string.IsNullOrWhiteSpace(resolvedPath) &&
-                            resolveReferencePath is not null)
-                        {
-                            resolvedPath =
-                                resolveReferencePath(packageReference)
-                                ?? string.Empty;
-                        }
-
-                        packageId =
-                            resolveReferencePackageId?.Invoke(packageReference)
-                            ?? string.Empty;
-                    }
-                    else if (reference is FSoftObjectPath softReference)
-                    {
-                        resolvedPath =
-                            softReference.AssetPathName.Text
-                            ?? string.Empty;
-                    }
+                    var resolvedPath =
+                        reference.GetPathName()
+                        ?? string.Empty;
 
                     return new TextureParameterMetadata(
                         name,
                         resolvedPath,
-                        packageId,
-                        index,
-                        isImport);
+                        string.Empty,
+                        0,
+                        false);
                 }
 
                 var textureParameters = effectiveParameters.Textures
