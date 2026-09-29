@@ -166,7 +166,7 @@ var materialMetadata = mesh.Materials
             effectiveParameters,
             EMaterialDepth.AllLayers);
 
-        (string name, string path, string packageId, int index, bool isImport) DescribeTexture(
+        TextureParameterReference DescribeTexture(
             string name,
             object reference)
         {
@@ -199,7 +199,7 @@ var materialMetadata = mesh.Materials
                     ?? string.Empty;
             }
 
-            return (
+            return new TextureParameterReference(
                 name,
                 resolvedPath,
                 packageId,
@@ -287,3 +287,11 @@ sealed class BoundedReads(Stream inner, ReadBudget budget, CancellationToken tok
     public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     protected override void Dispose(bool disposing) { if (disposing) inner.Dispose(); base.Dispose(disposing); }
 }
+
+
+sealed record TextureParameterReference(
+    string name,
+    string path,
+    string packageId,
+    int index,
+    bool isImport);
