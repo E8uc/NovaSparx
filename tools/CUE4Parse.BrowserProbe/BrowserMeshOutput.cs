@@ -98,18 +98,56 @@ internal static partial class BrowserMeshOutput
 
                 TextureParameterMetadata DescribeTexture(
                     string name,
-                    UUnrealMaterial reference)
+                    object reference)
                 {
-                    var resolvedPath =
-                        reference.GetPathName()
-                        ?? string.Empty;
+                    var resolvedPath = string.Empty;
+                    var packageId = string.Empty;
+                    var index = 0;
+                    var isImport = false;
+
+                    // CUE4Parse 1.2.2 exposes already-loaded UTexture/UUnrealMaterial
+                    // values here; current master exposes ILoadableObject references.
+                    // Keep this adapter source-compatible with both without making
+                    // the browser runtime depend on a version-specific interface type.
+                    if (reference is CUE4Parse.UE4.Assets.Exports.UObject loadedObject)
+                    {
+                        resolvedPath =
+                            loadedObject.GetPathName()
+                            ?? string.Empty;
+                    }
+                    else if (reference is FPackageIndex packageReference)
+                    {
+                        index = packageReference.Index;
+                        isImport = packageReference.IsImport;
+                        resolvedPath =
+                            packageReference.ResolvedObject?.GetPathName()
+                            ?? string.Empty;
+
+                        if (string.IsNullOrWhiteSpace(resolvedPath) &&
+                            resolveReferencePath is not null)
+                        {
+                            resolvedPath =
+                                resolveReferencePath(packageReference)
+                                ?? string.Empty;
+                        }
+
+                        packageId =
+                            resolveReferencePackageId?.Invoke(packageReference)
+                            ?? string.Empty;
+                    }
+                    else if (reference is FSoftObjectPath softReference)
+                    {
+                        resolvedPath =
+                            softReference.AssetPathName.Text
+                            ?? string.Empty;
+                    }
 
                     return new TextureParameterMetadata(
                         name,
                         resolvedPath,
-                        string.Empty,
-                        0,
-                        false);
+                        packageId,
+                        index,
+                        isImport);
                 }
 
                 var textureParameters = effectiveParameters.Textures
