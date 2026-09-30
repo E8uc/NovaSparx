@@ -6,6 +6,11 @@ using CUE4Parse.UE4.Objects.UObject;
 
 internal static partial class BrowserMeshOutput
 {
+    // View Image only needs enough geometry for a 512px preview. Keep the
+    // emitted Mesh below the most conservative iPhone recovery budget and
+    // fall back through resident LODs instead of failing on a heavy LOD0.
+    private const int MaxPreviewVertices = 60_000;
+    private const int MaxPreviewIndices = 180_000;
     private sealed record TextureParameterMetadata(
         string Name,
         string Path,
@@ -30,13 +35,54 @@ internal static partial class BrowserMeshOutput
         Func<FPackageIndex, string?>? resolveReferencePackageId = null)
     {
         var lods = mesh.RenderData?.LODs ?? throw new InvalidDataException("Mesh has no render data");
-        var lodIndex = Array.FindIndex(lods, lod => !lod.SkipLod && lod.PositionVertexBuffer!.Verts.Length > 0);
-        if (lodIndex < 0) throw new InvalidDataException("Mesh has no resident geometry LOD");
-        var lod = lods[lodIndex];
+
+        var residentLods =
+            lods
+                .Select((lod, index) => new
+                {
+                    Lod = lod,
+                    Index = index,
+                    Vertices = lod.PositionVertexBuffer?.Verts?.Length ?? 0,
+                    Indices = lod.IndexBuffer?.Buffer?.Length ?? 0
+                })
+                .Where(candidate =>
+                    !candidate.Lod.SkipLod &&
+                    candidate.Vertices > 0 &&
+                    candidate.Indices >= 3 &&
+                    candidate.Indices % 3 == 0)
+                .ToArray();
+
+        if (residentLods.Length == 0)
+            throw new InvalidDataException("Mesh has no resident geometry LOD");
+
+        // Prefer the highest-quality resident LOD that fits the browser preview
+        // budget. Large Fortnite props/building pieces commonly have an LOD0
+        // that is far larger than a phone needs for a 512px View Image.
+        var selected =
+            residentLods
+                .FirstOrDefault(candidate =>
+                    candidate.Vertices <= MaxPreviewVertices &&
+                    candidate.Indices <= MaxPreviewIndices);
+
+        if (selected is null)
+        {
+            var smallest =
+                residentLods
+                    .OrderBy(candidate => candidate.Vertices)
+                    .ThenBy(candidate => candidate.Indices)
+                    .First();
+
+            throw new InvalidDataException(
+                $"Mesh has no browser-preview LOD within budget. " +
+                $"Smallest resident LOD is {smallest.Index} with " +
+                $"{smallest.Vertices} vertices / {smallest.Indices} indices; " +
+                $"limit is {MaxPreviewVertices} / {MaxPreviewIndices}.");
+        }
+
+        var lodIndex = selected.Index;
+        var lod = selected.Lod;
         var vertices = lod.PositionVertexBuffer!.Verts;
         var indices = lod.IndexBuffer!.Buffer!;
-        if (vertices.Length > 250_000 || indices.Length > 1_500_000 || indices.Length < 3 || indices.Length % 3 != 0)
-            throw new InvalidDataException("Mesh geometry budget exceeded");
         if (indices.Any(i => i >= vertices.Length)) throw new InvalidDataException("Invalid Mesh indices");
         var positions = vertices.SelectMany(v => new[] { (float)v.X, (float)v.Y, (float)v.Z }).ToArray();
         var uv0 = lod.VertexBuffer!.UV.SelectMany(v => v.UV.Length > 0 ? new[] { v.UV[0].U, v.UV[0].V } : new[] { 0f, 0f }).ToArray();
@@ -294,6 +340,6 @@ internal static partial class BrowserMeshOutput
         if (output.Length > 24 * 1024 * 1024) throw new InvalidDataException("Mesh JSON budget exceeded");
         token.ThrowIfCancellationRequested();
         Render(System.Text.Encoding.UTF8.GetString(output.GetBuffer(), 0, checked((int)output.Length)));
-        Console.WriteLine($"RUNTIME_MESH_BROWSER_OK|{path}|{vertices.Length}|{indices.Length}");
+        Console.WriteLine($"RUNTIME_MESH_BROWSER_OK|{path}|lod={lodIndex}|{vertices.Length}|{indices.Length}");
     }
 }
