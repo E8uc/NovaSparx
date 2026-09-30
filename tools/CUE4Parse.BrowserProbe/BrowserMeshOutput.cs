@@ -24,17 +24,17 @@ internal static partial class BrowserMeshOutput
         string[] VectorParameters,
         string[] ScalarParameters);
 
-    [JSImport("render", "mesh-view")]
-    private static partial void Render(string geometry);
+    internal sealed record PreviewSelection(
+        int LodIndex,
+        int[] MaterialSlots);
 
-    public static void Emit(
-        UStaticMesh mesh,
-        string path,
-        CancellationToken token,
-        Func<FPackageIndex, string?>? resolveReferencePath = null,
-        Func<FPackageIndex, string?>? resolveReferencePackageId = null)
+    internal static PreviewSelection SelectPreview(
+        UStaticMesh mesh)
     {
-        var lods = mesh.RenderData?.LODs ?? throw new InvalidDataException("Mesh has no render data");
+        var lods =
+            mesh.RenderData?.LODs
+            ?? throw new InvalidDataException(
+                "Mesh has no render data");
 
         var residentLods =
             lods
@@ -53,11 +53,9 @@ internal static partial class BrowserMeshOutput
                 .ToArray();
 
         if (residentLods.Length == 0)
-            throw new InvalidDataException("Mesh has no resident geometry LOD");
+            throw new InvalidDataException(
+                "Mesh has no resident geometry LOD");
 
-        // Prefer the highest-quality resident LOD that fits the browser preview
-        // budget. Large Fortnite props/building pieces commonly have an LOD0
-        // that is far larger than a phone needs for a 512px View Image.
         var selected =
             residentLods
                 .FirstOrDefault(candidate =>
@@ -79,27 +77,139 @@ internal static partial class BrowserMeshOutput
                 $"limit is {MaxPreviewVertices} / {MaxPreviewIndices}.");
         }
 
-        var lodIndex = selected.Index;
-        var lod = selected.Lod;
-        var vertices = lod.PositionVertexBuffer!.Verts;
-        var indices = lod.IndexBuffer!.Buffer!;
+        var materialSlots =
+            selected.Lod.Sections
+                .Select(section => section.MaterialIndex)
+                .Distinct()
+                .OrderBy(slot => slot)
+                .ToArray();
+
+        if (materialSlots.Any(slot =>
+                slot < 0 ||
+                slot >= mesh.Materials.Length))
+        {
+            throw new InvalidDataException(
+                "Mesh preview LOD references an invalid material slot.");
+        }
+
+        return new PreviewSelection(
+            selected.Index,
+            materialSlots);
+    }
+
+    [JSImport("render", "mesh-view")]
+    private static partial void Render(string geometry);
+
+    public static void Emit(
+        UStaticMesh mesh,
+        string path,
+        CancellationToken token,
+        Func<FPackageIndex, string?>? resolveReferencePath = null,
+        Func<FPackageIndex, string?>? resolveReferencePackageId = null)
+    {
+        var lods =
+            mesh.RenderData?.LODs
+            ?? throw new InvalidDataException(
+                "Mesh has no render data");
+
+        var selection =
+            SelectPreview(
+                mesh);
+
+        var lodIndex =
+            selection.LodIndex;
+
+        var lod =
+            lods[lodIndex];
+
+        var vertices =
+            lod.PositionVertexBuffer!.Verts;
+
+        var indices =
+            lod.IndexBuffer!.Buffer!;
         if (indices.Any(i => i >= vertices.Length)) throw new InvalidDataException("Invalid Mesh indices");
         var positions = vertices.SelectMany(v => new[] { (float)v.X, (float)v.Y, (float)v.Z }).ToArray();
         var uv0 = lod.VertexBuffer!.UV.SelectMany(v => v.UV.Length > 0 ? new[] { v.UV[0].U, v.UV[0].V } : new[] { 0f, 0f }).ToArray();
         if (uv0.Length != vertices.Length * 2 || positions.Any(v => !float.IsFinite(v)) || uv0.Any(v => !float.IsFinite(v)))
             throw new InvalidDataException("Invalid Mesh coordinates");
-        var sections = lod.Sections.Select(s => new { materialIndex = s.MaterialIndex, firstIndex = s.FirstIndex, numTriangles = s.NumTriangles }).ToArray();
-        if (sections.Any(s => s.materialIndex < 0 || (long)s.firstIndex + (long)s.numTriangles * 3 > indices.Length))
-            throw new InvalidDataException("Invalid Mesh sections");
-        var materialPaths = mesh.Materials
-            .Select(material => material?.ResolvedObject?.GetPathName() ?? string.Empty)
-            .ToArray();
-        if (materialPaths.Length != mesh.Materials.Length || materialPaths.Any(value => value.Length > 1024))
-            throw new InvalidDataException("Invalid Mesh material paths");
+        var materialSlotMap =
+            selection.MaterialSlots
+                .Select((slot, compactIndex) =>
+                    new
+                    {
+                        Slot = slot,
+                        CompactIndex = compactIndex
+                    })
+                .ToDictionary(
+                    item => item.Slot,
+                    item => item.CompactIndex);
 
-        var materialMetadata = mesh.Materials
-            .Select((material, slotIndex) =>
+        var sections =
+            lod.Sections
+                .Select(section =>
+                    new
+                    {
+                        materialIndex =
+                            materialSlotMap[
+                                section.MaterialIndex],
+                        firstIndex =
+                            section.FirstIndex,
+                        numTriangles =
+                            section.NumTriangles
+                    })
+                .ToArray();
+
+        if (sections.Any(section =>
+                section.materialIndex < 0 ||
+                (long)section.firstIndex +
+                    (long)section.numTriangles * 3 >
+                    indices.Length))
+        {
+            throw new InvalidDataException(
+                "Invalid Mesh sections");
+        }
+
+        var selectedMaterials =
+            selection.MaterialSlots
+                .Select(slotIndex =>
+                    new
+                    {
+                        SlotIndex = slotIndex,
+                        Material =
+                            mesh.Materials[
+                                slotIndex]
+                    })
+                .ToArray();
+
+        var materialPaths =
+            selectedMaterials
+                .Select(entry =>
+                    entry.Material
+                        ?.ResolvedObject
+                        ?.GetPathName()
+                    ?? string.Empty)
+                .ToArray();
+
+        if (
+            materialPaths.Length !=
+                selectedMaterials.Length ||
+            materialPaths.Any(value =>
+                value.Length > 1024)
+        )
+        {
+            throw new InvalidDataException(
+                "Invalid Mesh material paths");
+        }
+
+        var materialMetadata =
+            selectedMaterials
+                .Select(entry =>
             {
+                var material =
+                    entry.Material;
+
+                var slotIndex =
+                    entry.SlotIndex;
                 token.ThrowIfCancellationRequested();
 
                 if (material is null)
@@ -284,8 +394,8 @@ internal static partial class BrowserMeshOutput
             })
             .ToArray();
 
-        if (materialMetadata.Length != mesh.Materials.Length)
-            throw new InvalidDataException("Mesh material metadata count does not match material slots.");
+        if (materialMetadata.Length != selectedMaterials.Length)
+            throw new InvalidDataException("Mesh material metadata count does not match selected preview material slots.");
 
         token.ThrowIfCancellationRequested();
         // Explicit streaming JSON avoids reflection, which is disabled in trimmed WASM.
@@ -297,7 +407,8 @@ internal static partial class BrowserMeshOutput
             writer.WriteNumber("lodIndex", lodIndex);
             writer.WriteNumber("lodCount", lods.Length);
             writer.WriteBoolean("lodFallback", lodIndex > 0);
-            writer.WriteNumber("materialSlotCount", mesh.Materials.Length);
+            writer.WriteNumber("materialSlotCount", selectedMaterials.Length);
+            writer.WriteNumber("sourceMaterialSlotCount", mesh.Materials.Length);
             writer.WriteStartArray("materialPaths");
             foreach (var value in materialPaths) writer.WriteStringValue(value);
             writer.WriteEndArray();
