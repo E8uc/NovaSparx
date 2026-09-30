@@ -677,12 +677,28 @@ internal static class BrowserTextureRuntime
                     .StoreEntries[storeEntryIndex]
                     .ImportedPackages;
 
+            var previewSelection =
+                BrowserMeshOutput.SelectPreview(
+                    mesh);
+
             var materialChunkIds =
                 new HashSet<FIoChunkId>();
 
-            foreach (var material in mesh.Materials)
+            foreach (var slotIndex in
+                     previewSelection.MaterialSlots)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+
+                if (slotIndex < 0 ||
+                    slotIndex >= mesh.Materials.Length)
+                {
+                    throw new InvalidDataException(
+                        "StaticMesh preview LOD references a material slot outside the Mesh material table.");
+                }
+
+                var material =
+                    mesh.Materials[
+                        slotIndex];
 
                 if (material is null ||
                     material.IsNull ||
@@ -696,7 +712,7 @@ internal static class BrowserTextureRuntime
                         meshPackage))
                 {
                     throw new InvalidDataException(
-                        "StaticMesh material reference owner does not match the Mesh package.");
+                        $"StaticMesh material slot {slotIndex} reference owner does not match the Mesh package.");
                 }
 
                 var importMapIndex =
@@ -706,7 +722,7 @@ internal static class BrowserTextureRuntime
                     importMapIndex >= meshPackage.ImportMap.Length)
                 {
                     throw new InvalidDataException(
-                        "StaticMesh material import index is outside the package import map.");
+                        $"StaticMesh material slot {slotIndex} import index is outside the package import map.");
                 }
 
                 var objectIndex =
@@ -726,7 +742,7 @@ internal static class BrowserTextureRuntime
                     importedPackageIds.Length)
                 {
                     throw new InvalidDataException(
-                        "StaticMesh material imported-package index is outside the package store entry.");
+                        $"StaticMesh material slot {slotIndex} imported-package index is outside the package store entry.");
                 }
 
                 var importedPackageId =
@@ -740,7 +756,7 @@ internal static class BrowserTextureRuntime
                         targetReader,
                         importedPackageId)
                     ?? throw new InvalidDataException(
-                        $"StaticMesh material package {importedPackageId} is not present in the target IoStore TOC.");
+                        $"StaticMesh material package {importedPackageId} for preview slot {slotIndex} is not present in the target IoStore TOC.");
 
                 materialChunkIds.Add(
                     importedEntry.ChunkId);
