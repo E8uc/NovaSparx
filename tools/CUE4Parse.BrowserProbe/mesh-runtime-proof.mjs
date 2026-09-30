@@ -687,6 +687,312 @@ export async function proveMesh(page, manifestUrl, chunkBase) {
 
   actual.largeMesh = largeMesh;
 
+  const reportedPaths = [
+    'fortnitegame/content/environments/arid/other/sm_stw_flowers_group_02.uasset',
+    'fortnitegame/plugins/gamefeatures/savetheworld/content/environments/sets/stw_spring/meshes/foliage/sm_stw_tree_medium.uasset',
+    'fortnitegame/plugins/gamefeatures/stw/stw_horde/content/meshes/sm_stwh_crystalscree01.uasset'
+  ];
+
+  const reportedMeshes = [];
+
+  for (const requestedPath of reportedPaths) {
+    const reported = await page.evaluate(
+      async ({ requestedPath, manifestUrl, chunkBase }) => {
+        function shardFor(value) {
+          let hash = 2166136261;
+          for (const byte of new TextEncoder().encode(String(value || '').toLowerCase())) {
+            hash = Math.imul(hash ^ byte, 16777619) >>> 0;
+          }
+          return (hash & 255).toString(16).padStart(2, '0');
+        }
+
+        if (typeof DecompressionStream !== 'function') {
+          throw new Error('Browser gzip streaming is unavailable');
+        }
+
+        const indexManifestResponse = await fetch(
+          '/location-index/manifest.json',
+          { cache: 'no-store' }
+        );
+
+        if (!indexManifestResponse.ok) {
+          throw new Error(
+            'Reported Mesh location manifest HTTP ' +
+            indexManifestResponse.status
+          );
+        }
+
+        const indexManifest =
+          await indexManifestResponse.json();
+
+        if (
+          indexManifest.schema !==
+            'novasparx.asset-locations.v1' ||
+          indexManifest.hash !==
+            'fnv1a32-low-byte'
+        ) {
+          throw new Error(
+            'Reported Mesh location manifest schema mismatch'
+          );
+        }
+
+        const shardResponse =
+          await fetch(
+            '/location-index/' +
+              shardFor(requestedPath) +
+              '.json.gz',
+            { cache: 'no-store' }
+          );
+
+        if (!shardResponse.ok) {
+          throw new Error(
+            'Reported Mesh location shard HTTP ' +
+            shardResponse.status
+          );
+        }
+
+        const expanded =
+          shardResponse.body.pipeThrough(
+            new DecompressionStream('gzip')
+          );
+
+        const shard =
+          JSON.parse(
+            await new Response(
+              expanded
+            ).text()
+          );
+
+        const toc =
+          shard.items?.[
+            requestedPath
+          ];
+
+        if (
+          typeof toc !== 'string' ||
+          !/\.utoc$/i.test(toc)
+        ) {
+          throw new Error(
+            'Reported Mesh is absent from live location index: ' +
+            requestedPath
+          );
+        }
+
+        return await new Promise(
+          (resolve, reject) => {
+            const url =
+              new URL(
+                '/worker.js',
+                location.href
+              );
+
+            for (
+              const [key, value] of
+              Object.entries({
+                test:
+                  'resolve-mesh-relay',
+                path:
+                  requestedPath,
+                toc,
+                manifest:
+                  manifestUrl,
+                chunkBase,
+                packageIndexBase:
+                  new URL(
+                    '/package-id-index/',
+                    location.href
+                  ).href,
+                relay:
+                  new URL(
+                    '/edge/range',
+                    location.href
+                  ).href
+              })
+            ) {
+              url.searchParams.set(
+                key,
+                value
+              );
+            }
+
+            const worker =
+              new Worker(
+                url,
+                {
+                  type: 'module'
+                }
+              );
+
+            let mesh = null;
+
+            const finish =
+              (error, value) => {
+                clearTimeout(timer);
+                worker.terminate();
+                error
+                  ? reject(error)
+                  : resolve(value);
+              };
+
+            const timer =
+              setTimeout(
+                () =>
+                  finish(
+                    new Error(
+                      'Reported STW Mesh Worker timed out: ' +
+                      requestedPath
+                    )
+                  ),
+                240000
+              );
+
+            worker.onerror =
+              event =>
+                finish(
+                  new Error(
+                    event.message ||
+                    'Reported STW Mesh Worker failed'
+                  )
+                );
+
+            worker.onmessage =
+              ({ data: message }) => {
+                if (
+                  message.type ===
+                    'error'
+                ) {
+                  finish(
+                    new Error(
+                      message.error ||
+                      'Reported STW Mesh Worker failed'
+                    )
+                  );
+                  return;
+                }
+
+                if (
+                  message.type ===
+                    'mesh'
+                ) {
+                  mesh =
+                    message;
+                  return;
+                }
+
+                if (
+                  message.type !==
+                    'done'
+                ) {
+                  return;
+                }
+
+                if (
+                  message.exitCode !== 0 ||
+                  !mesh
+                ) {
+                  finish(
+                    new Error(
+                      'Reported STW Mesh Worker completed without geometry'
+                    )
+                  );
+                  return;
+                }
+
+                finish(
+                  null,
+                  {
+                    path:
+                      mesh.path,
+                    toc,
+                    vertexCount:
+                      mesh.positions
+                        .byteLength /
+                      12,
+                    indexCount:
+                      mesh.indices
+                        .byteLength /
+                      4,
+                    materialSlots:
+                      mesh.materialSlotCount,
+                    materialPaths:
+                      mesh.materialPaths,
+                    materialMetadata:
+                      mesh.materialMetadata
+                  }
+                );
+              };
+          }
+        );
+      },
+      {
+        requestedPath,
+        manifestUrl,
+        chunkBase
+      }
+    );
+
+    assert.equal(
+      reported.path.toLowerCase(),
+      requestedPath
+    );
+
+    assert.ok(
+      reported.vertexCount > 0,
+      'Reported STW Mesh returned no vertices: ' +
+      requestedPath
+    );
+
+    assert.ok(
+      reported.indexCount >= 3 &&
+      reported.indexCount % 3 === 0,
+      'Reported STW Mesh returned invalid indices: ' +
+      requestedPath
+    );
+
+    assert.equal(
+      reported.materialMetadata.length,
+      reported.materialSlots,
+      'Reported STW Mesh material metadata mismatch: ' +
+      requestedPath
+    );
+
+    assert.equal(
+      reported.materialPaths.length,
+      reported.materialSlots,
+      'Reported STW Mesh material path mismatch: ' +
+      requestedPath
+    );
+
+    reportedMeshes.push(
+      reported
+    );
+
+    console.log(
+      'REPORTED_STW_MESH_BROWSER_PROVEN',
+      JSON.stringify(
+        reported
+      )
+    );
+  }
+
+  const reportedTree =
+    reportedMeshes.find(
+      item =>
+        item.path
+          .toLowerCase()
+          .endsWith(
+            '/sm_stw_tree_medium.uasset'
+          )
+    );
+
+  assert.ok(
+    reportedTree?.materialSlots >= 2,
+    'STW Tree proof did not preserve both cross-container material slots'
+  );
+
+  actual.reportedMeshes =
+    reportedMeshes;
+
   console.log(
     'REAL_LARGE_MESH_SPARSE_TOC_PROVEN',
     JSON.stringify(largeMesh)
