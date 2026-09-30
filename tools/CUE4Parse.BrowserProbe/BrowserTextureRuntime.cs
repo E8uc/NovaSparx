@@ -148,12 +148,6 @@ internal static class BrowserTextureRuntime
             throw new InvalidDataException(
                 "The live AES source returned no usable Fortnite keys.");
 
-        var mappingBytes =
-            await GetMappingsBytesAsync(
-                http,
-                mappingsSource,
-                cancellationToken);
-
         var manifestBytes =
             await GetBytesAsync(
                 http,
@@ -247,14 +241,6 @@ internal static class BrowserTextureRuntime
                 optionOverrides: resolveMesh
                     ? new Dictionary<string, bool> { ["StaticMesh.KeepMobileMinLODSettingOnDesktop"] = true }
                     : null);
-
-        var globalToc =
-            await ReadFileAsync(
-                globalTocFile
-                    .GetStream(),
-                MaxTocBytes,
-                "global.utoc",
-                cancellationToken);
 
         var targetTocStream =
             targetTocFile
@@ -527,6 +513,17 @@ internal static class BrowserTextureRuntime
                 .InitializePreparedContainerHeader();
         }
 
+        // The global TOC is unrelated to target-container structure. Keep it
+        // out of memory until the potentially-large target TOC has already
+        // been parsed into its reader.
+        var globalToc =
+            await ReadFileAsync(
+                globalTocFile
+                    .GetStream(),
+                MaxTocBytes,
+                "global.utoc",
+                cancellationToken);
+
         provider.RegisterVfs(
             new FByteArchive(
                 globalTocFile.FileName,
@@ -583,6 +580,16 @@ internal static class BrowserTextureRuntime
         if (provider.GlobalData is null)
             throw new InvalidDataException(
                 "The live global ScriptObjects chunk did not mount.");
+
+        // Mappings are large (tens of MiB) and are not needed while the
+        // IoStore TOC is being parsed or its sparse chunks are being warmed.
+        // Loading them before ReadTocStructureAsync caused physical mobile
+        // browsers to hit their WASM memory ceiling on large containers.
+        var mappingBytes =
+            await GetMappingsBytesAsync(
+                http,
+                mappingsSource,
+                cancellationToken);
 
         provider.MappingsContainer =
             new BrowserMemoryMappings(
