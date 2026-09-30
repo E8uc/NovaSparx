@@ -690,7 +690,9 @@ export async function proveMesh(page, manifestUrl, chunkBase) {
   const reportedPaths = [
     'fortnitegame/content/environments/arid/other/sm_stw_flowers_group_02.uasset',
     'fortnitegame/plugins/gamefeatures/savetheworld/content/environments/sets/stw_spring/meshes/foliage/sm_stw_tree_medium.uasset',
-    'fortnitegame/plugins/gamefeatures/stw/stw_horde/content/meshes/sm_stwh_crystalscree01.uasset'
+    'fortnitegame/plugins/gamefeatures/stw/stw_horde/content/meshes/sm_stwh_crystalscree01.uasset',
+    'fortnitegame/content/athena/apollo/water/meshes/sm_apollo_agency_waterplane_01.uasset',
+    'fortnitegame/plugins/gamefeatures/savetheworld/content/environments/world/backgrounds/locales/temperate/meshes/sm_stw_pirateship_bg.uasset'
   ];
 
   const reportedMeshes = [];
