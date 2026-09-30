@@ -672,6 +672,15 @@ try {
                       .get("aesApi") ||
                     "https://export-service-new.dillyapis.com/v1/aes"
                   ),
+                "--resolve-texture-package-index-base=" +
+                  String(
+                    workerUrl.searchParams
+                      .get("packageIndexBase") ||
+                    new URL(
+                      "./package-id-index/",
+                      globalThis.location.href
+                    ).toString()
+                  ),
                 "--resolve-texture-max-size=" +
                   String(
                     workerUrl.searchParams
