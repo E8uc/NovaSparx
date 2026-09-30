@@ -542,6 +542,177 @@ internal static class BrowserTextureRuntime
                 $"No live AES key matched target container GUID {targetReader.EncryptionKeyGuid}.");
         }
 
+        async Task<FIoStoreEntry?>
+            EnsurePackageEntryAsync(
+                FPackageId packageId)
+        {
+            if (
+                provider.Files.ById.TryGetValue(
+                    packageId,
+                    out var existing) &&
+                existing is FIoStoreEntry
+                    existingEntry)
+            {
+                return existingEntry;
+            }
+
+            var targetCandidate =
+                ResolvePackageEntryById(
+                    provider,
+                    targetReader,
+                    packageId);
+
+            if (targetCandidate is not null)
+            {
+                return targetCandidate;
+            }
+
+            var location =
+                await LookupPackageLocationAsync(
+                    packageId);
+
+            if (location is null)
+            {
+                return null;
+            }
+
+            var cleanDependencyToc =
+                Normalize(
+                    location.Value.Toc)
+                    .TrimStart('/');
+
+            if (
+                cleanDependencyToc.Equals(
+                    Normalize(
+                        targetTocFile.FileName)
+                        .TrimStart('/'),
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                return ResolvePackageEntryById(
+                    provider,
+                    targetReader,
+                    packageId);
+            }
+
+            if (!externalReaders.TryGetValue(
+                    cleanDependencyToc,
+                    out var external))
+            {
+                var tocFile =
+                    FindToc(
+                        manifest,
+                        cleanDependencyToc);
+
+                var tocStream =
+                    tocFile.GetStream();
+
+                // External dependency containers are always opened in sparse
+                // mode. We only need exact package chunks + ContainerHeader;
+                // copying directory indexes or signatures wastes tens of MiB
+                // on physical mobile browsers.
+                var tocBytes =
+                    await ReadTocStructureAsync(
+                        tocStream,
+                        tocFile.FileName,
+                        versions,
+                        cancellationToken);
+
+                var reader =
+                    new BrowserSparseIoStoreReader(
+                        new FByteArchive(
+                            tocFile.FileName,
+                            tocBytes,
+                            versions),
+                        OpenSparse,
+                        EIoStoreTocReadOptions.Default);
+
+                reader.CustomEncryption =
+                    BrowserIoStoreDecrypt;
+
+                var key =
+                    FindKey(
+                        reader,
+                        keys);
+
+                if (
+                    reader.IsEncrypted &&
+                    key is null)
+                {
+                    throw new InvalidDataException(
+                        $"No live AES key matched dependency container GUID {reader.EncryptionKeyGuid} ({tocFile.FileName}).");
+                }
+
+                reader.AesKey =
+                    key;
+
+                external = (
+                    reader,
+                    tocFile,
+                    key);
+
+                externalReaders[
+                    cleanDependencyToc] =
+                        external;
+            }
+
+            var entryIndex =
+                FindPackageEntryIndex(
+                    external.Reader,
+                    packageId);
+
+            if (entryIndex < 0)
+            {
+                throw new InvalidDataException(
+                    $"Package {packageId.id:x16} is indexed in {cleanDependencyToc} but its export chunk is absent from that TOC.");
+            }
+
+            var entry =
+                new FIoStoreEntry(
+                    external.Reader,
+                    location.Value.Path,
+                    checked(
+                        (uint)entryIndex));
+
+            var chunks =
+                new List<FIoChunkId>
+                {
+                    entry.ChunkId,
+                    new FIoChunkId(
+                        external.Reader
+                            .TocResource
+                            .Header
+                            .ContainerId
+                            .Id,
+                        0,
+                        EIoChunkType5
+                            .ContainerHeader)
+                };
+
+            await WarmChunksAsync(
+                external.Reader,
+                external.TocFile.FileName,
+                chunks,
+                files,
+                BackingFor,
+                external.Key,
+                cancellationToken);
+
+            external.Reader
+                .InitializePreparedContainerHeader();
+
+            provider.Files.AddFiles(
+                new Dictionary<
+                    string,
+                    CUE4Parse.FileProvider.Objects.GameFile>(
+                        StringComparer.OrdinalIgnoreCase)
+                {
+                    [location.Value.Path] =
+                        entry
+                });
+
+            return entry;
+        }
+
         FIoStoreEntry targetEntry;
         string canonicalPath;
 
