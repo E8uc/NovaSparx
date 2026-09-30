@@ -18,11 +18,24 @@ internal static partial class BrowserMeshOutput
         int Index,
         bool IsImport);
 
+    private sealed record VectorParameterMetadata(
+        string Name,
+        float R,
+        float G,
+        float B,
+        float A);
+
+    private sealed record ScalarParameterMetadata(
+        string Name,
+        float Value);
+
     private sealed record MaterialMetadata(
         string ExportType,
         TextureParameterMetadata[] TextureParameters,
         string[] VectorParameters,
-        string[] ScalarParameters);
+        string[] ScalarParameters,
+        VectorParameterMetadata[] VectorParameterValues,
+        ScalarParameterMetadata[] ScalarParameterValues);
 
     [JSImport("render", "mesh-view")]
     private static partial void Render(string geometry);
@@ -245,23 +258,81 @@ internal static partial class BrowserMeshOutput
                     .ThenBy(parameter => parameter.Index)
                     .ToArray();
 
-                var vectorParameters = effectiveParameters.Colors.Keys
-                    .Concat(
-                        loadedMaterial is UMaterialInstanceConstant vectorInstance
-                            ? vectorInstance.VectorParameterValues.Select(parameter => parameter.Name)
-                            : Enumerable.Empty<string>())
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
-                    .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
-                    .ToArray();
+                var directVectorParameterValues =
+                    loadedMaterial is UMaterialInstanceConstant vectorInstance
+                        ? vectorInstance.VectorParameterValues
+                            .Where(parameter => parameter.ParameterValue is not null)
+                            .Select(parameter =>
+                                new VectorParameterMetadata(
+                                    parameter.Name,
+                                    parameter.ParameterValue!.Value.R,
+                                    parameter.ParameterValue!.Value.G,
+                                    parameter.ParameterValue!.Value.B,
+                                    parameter.ParameterValue!.Value.A))
+                        : Enumerable.Empty<VectorParameterMetadata>();
 
-                var scalarParameters = effectiveParameters.Scalars.Keys
-                    .Concat(
-                        loadedMaterial is UMaterialInstanceConstant scalarInstance
-                            ? scalarInstance.ScalarParameterValues.Select(parameter => parameter.Name)
-                            : Enumerable.Empty<string>())
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
-                    .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
-                    .ToArray();
+                var effectiveVectorParameterValues =
+                    effectiveParameters.Colors
+                        .Select(pair =>
+                            new VectorParameterMetadata(
+                                pair.Key,
+                                pair.Value.R,
+                                pair.Value.G,
+                                pair.Value.B,
+                                pair.Value.A));
+
+                // Direct instance values win when inherited and direct names
+                // overlap. This also preserves useful values when a parent
+                // material is temporarily unavailable across IoStore containers.
+                var vectorParameterValues =
+                    directVectorParameterValues
+                        .Concat(effectiveVectorParameterValues)
+                        .GroupBy(
+                            parameter => parameter.Name,
+                            StringComparer.OrdinalIgnoreCase)
+                        .Select(group => group.First())
+                        .OrderBy(
+                            parameter => parameter.Name,
+                            StringComparer.OrdinalIgnoreCase)
+                        .ToArray();
+
+                var directScalarParameterValues =
+                    loadedMaterial is UMaterialInstanceConstant scalarInstance
+                        ? scalarInstance.ScalarParameterValues
+                            .Select(parameter =>
+                                new ScalarParameterMetadata(
+                                    parameter.Name,
+                                    parameter.ParameterValue))
+                        : Enumerable.Empty<ScalarParameterMetadata>();
+
+                var effectiveScalarParameterValues =
+                    effectiveParameters.Scalars
+                        .Select(pair =>
+                            new ScalarParameterMetadata(
+                                pair.Key,
+                                pair.Value));
+
+                var scalarParameterValues =
+                    directScalarParameterValues
+                        .Concat(effectiveScalarParameterValues)
+                        .GroupBy(
+                            parameter => parameter.Name,
+                            StringComparer.OrdinalIgnoreCase)
+                        .Select(group => group.First())
+                        .OrderBy(
+                            parameter => parameter.Name,
+                            StringComparer.OrdinalIgnoreCase)
+                        .ToArray();
+
+                var vectorParameters =
+                    vectorParameterValues
+                        .Select(parameter => parameter.Name)
+                        .ToArray();
+
+                var scalarParameters =
+                    scalarParameterValues
+                        .Select(parameter => parameter.Name)
+                        .ToArray();
 
                 if (textureParameters.Length > 128 ||
                     vectorParameters.Length > 128 ||
@@ -270,8 +341,15 @@ internal static partial class BrowserMeshOutput
                         parameter.Name.Length > 256 ||
                         parameter.Path.Length > 1024 ||
                         parameter.PackageId.Length > 16) ||
-                    vectorParameters.Any(name => name.Length > 256) ||
-                    scalarParameters.Any(name => name.Length > 256))
+                    vectorParameterValues.Any(parameter =>
+                        parameter.Name.Length > 256 ||
+                        !float.IsFinite(parameter.R) ||
+                        !float.IsFinite(parameter.G) ||
+                        !float.IsFinite(parameter.B) ||
+                        !float.IsFinite(parameter.A)) ||
+                    scalarParameterValues.Any(parameter =>
+                        parameter.Name.Length > 256 ||
+                        !float.IsFinite(parameter.Value)))
                 {
                     throw new InvalidDataException("Mesh material parameter metadata exceeds browser budget.");
                 }
@@ -280,7 +358,9 @@ internal static partial class BrowserMeshOutput
                     loadedMaterial.ExportType,
                     textureParameters,
                     vectorParameters,
-                    scalarParameters);
+                    scalarParameters,
+                    vectorParameterValues,
+                    scalarParameterValues);
             })
             .ToArray();
 
@@ -327,6 +407,29 @@ internal static partial class BrowserMeshOutput
 
                 writer.WriteStartArray("scalarParameters");
                 foreach (var name in material.ScalarParameters) writer.WriteStringValue(name);
+                writer.WriteEndArray();
+
+                writer.WriteStartArray("vectorParameterValues");
+                foreach (var parameter in material.VectorParameterValues)
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("name", parameter.Name);
+                    writer.WriteNumber("r", parameter.R);
+                    writer.WriteNumber("g", parameter.G);
+                    writer.WriteNumber("b", parameter.B);
+                    writer.WriteNumber("a", parameter.A);
+                    writer.WriteEndObject();
+                }
+                writer.WriteEndArray();
+
+                writer.WriteStartArray("scalarParameterValues");
+                foreach (var parameter in material.ScalarParameterValues)
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("name", parameter.Name);
+                    writer.WriteNumber("value", parameter.Value);
+                    writer.WriteEndObject();
+                }
                 writer.WriteEndArray();
 
                 writer.WriteEndObject();
