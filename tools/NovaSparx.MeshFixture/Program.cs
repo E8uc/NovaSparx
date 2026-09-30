@@ -379,6 +379,53 @@ string? ResolveReferencePackageId(FPackageIndex reference) =>
         ? packageId.id.ToString("x16")
         : null;
 
+static string? LookupPackageLocation(
+    string packageId)
+{
+    if (
+        packageId.Length != 16 ||
+        !byte.TryParse(
+            packageId[^2..],
+            System.Globalization.NumberStyles.HexNumber,
+            System.Globalization.CultureInfo.InvariantCulture,
+            out var shard)
+    ) {
+        return null;
+    }
+
+    var shardPath =
+        Path.Combine(
+            "web",
+            "package-id-index",
+            $"{shard:x2}.json.gz");
+
+    if (!File.Exists(shardPath))
+        return null;
+
+    using var file =
+        File.OpenRead(shardPath);
+
+    using var gzip =
+        new GZipStream(
+            file,
+            CompressionMode.Decompress);
+
+    using var doc =
+        JsonDocument.Parse(gzip);
+
+    return
+        doc.RootElement.TryGetProperty(
+            "items",
+            out var items) &&
+        items.TryGetProperty(
+            packageId,
+            out var value) &&
+        value.ValueKind ==
+            JsonValueKind.String
+            ? value.GetString()
+            : null;
+}
+
 string? ResolveReferencePath(FPackageIndex reference)
 {
     var direct = reference.ResolvedObject?.GetPathName() ?? string.Empty;
@@ -428,6 +475,26 @@ if (materialPaths.Length != mesh.Materials.Length || materialPaths.Any(value => 
 var materialMetadata = mesh.Materials
     .Select((material, slotIndex) =>
     {
+        var materialPackageId =
+            material is not null &&
+            TryResolveImportedPackageId(
+                material,
+                out var importedMaterialPackageId)
+                ? importedMaterialPackageId
+                    .id
+                    .ToString("x16")
+                : string.Empty;
+
+        var materialLocation =
+            string.IsNullOrWhiteSpace(
+                materialPackageId)
+                ? null
+                : LookupPackageLocation(
+                    materialPackageId);
+
+        Console.WriteLine(
+            $"REPORTED_MATERIAL_SLOT|path={requested}|slot={slotIndex}|packageId={materialPackageId}|location={materialLocation ?? ""}");
+
         if (material?.TryLoad<UMaterialInterface>(out var loadedMaterial) != true)
             throw new InvalidDataException($"StaticMesh material slot {slotIndex} could not be loaded.");
 
