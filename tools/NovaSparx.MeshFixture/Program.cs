@@ -592,6 +592,43 @@ var materialMetadata = mesh.Materials
                 .Concat(instance.ScalarParameterValues.Select(parameter => parameter.Name))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
+                .ToArray(),
+            vectorParameterValues = instance.VectorParameterValues
+                .Where(parameter => parameter.ParameterValue is not null)
+                .Select(parameter => new
+                {
+                    name = parameter.Name,
+                    r = parameter.ParameterValue!.Value.R,
+                    g = parameter.ParameterValue!.Value.G,
+                    b = parameter.ParameterValue!.Value.B,
+                    a = parameter.ParameterValue!.Value.A
+                })
+                .Concat(effectiveParameters.Colors.Select(pair => new
+                {
+                    name = pair.Key,
+                    r = pair.Value.R,
+                    g = pair.Value.G,
+                    b = pair.Value.B,
+                    a = pair.Value.A
+                }))
+                .GroupBy(parameter => parameter.name, StringComparer.OrdinalIgnoreCase)
+                .Select(group => group.First())
+                .OrderBy(parameter => parameter.name, StringComparer.OrdinalIgnoreCase)
+                .ToArray(),
+            scalarParameterValues = instance.ScalarParameterValues
+                .Select(parameter => new
+                {
+                    name = parameter.Name,
+                    value = parameter.ParameterValue
+                })
+                .Concat(effectiveParameters.Scalars.Select(pair => new
+                {
+                    name = pair.Key,
+                    value = pair.Value
+                }))
+                .GroupBy(parameter => parameter.name, StringComparer.OrdinalIgnoreCase)
+                .Select(group => group.First())
+                .OrderBy(parameter => parameter.name, StringComparer.OrdinalIgnoreCase)
                 .ToArray()
         };
     })
