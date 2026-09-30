@@ -22,6 +22,8 @@ internal static class BrowserTextureRuntime
 {
     private const int MaxManifestBytes = 64 * 1024 * 1024;
     private const int MaxMetadataBytes = 4 * 1024 * 1024;
+    private const int MaxPackageIndexShardBytes = 4 * 1024 * 1024;
+    private const int MaxPackageIndexExpandedBytes = 16 * 1024 * 1024;
     private const int MaxAesBytes = 2 * 1024 * 1024;
     private const int MaxMappingsBytes = 32 * 1024 * 1024;
     private const int MaxMappingsExpandedBytes = 48 * 1024 * 1024;
@@ -61,6 +63,7 @@ internal static class BrowserTextureRuntime
         string chunkBaseUrl,
         string mappingsApiUrl,
         string aesApiUrl,
+        string packageIndexBaseUrl,
         int maxPreviewSize,
         CancellationToken cancellationToken,
         bool resolveMesh = false)
@@ -129,6 +132,12 @@ internal static class BrowserTextureRuntime
             RequireHttpUri(
                 aesApiUrl,
                 "Fortnite AES metadata");
+
+        var packageIndexSource =
+            RequireHttpUri(
+                packageIndexBaseUrl,
+                "NovaSparx package ID index",
+                ensureTrailingSlash: true);
 
         using var http =
             new HttpClient
@@ -323,6 +332,167 @@ internal static class BrowserTextureRuntime
                 "Fortnite",
                 versions,
                 StringComparer.OrdinalIgnoreCase);
+
+        var packageIndexShardCache =
+            new Dictionary<
+                string,
+                Dictionary<string, string>>(
+                    StringComparer.OrdinalIgnoreCase);
+
+        async Task<(string Path, string Toc)?>
+            LookupPackageLocationAsync(
+                FPackageId packageId)
+        {
+            var key =
+                packageId.id
+                    .ToString("x16");
+
+            var shard =
+                key[^2..];
+
+            if (!packageIndexShardCache.TryGetValue(
+                    shard,
+                    out var items))
+            {
+                var shardUrl =
+                    new Uri(
+                        packageIndexSource,
+                        shard +
+                        ".json.gz");
+
+                var compressed =
+                    await GetBytesAsync(
+                        http,
+                        shardUrl,
+                        MaxPackageIndexShardBytes,
+                        "NovaSparx package ID shard",
+                        cancellationToken);
+
+                var expanded =
+                    await DecompressGzipBoundedAsync(
+                        compressed,
+                        MaxPackageIndexExpandedBytes,
+                        cancellationToken);
+
+                using var document =
+                    JsonDocument.Parse(
+                        expanded);
+
+                var root =
+                    document.RootElement;
+
+                if (
+                    !root.TryGetProperty(
+                        "schema",
+                        out var schema) ||
+                    schema.GetString() !=
+                        "novasparx.package-locations.v1" ||
+                    !root.TryGetProperty(
+                        "valueProperty",
+                        out var valueProperty) ||
+                    valueProperty.GetString() !=
+                        "path-tab-toc" ||
+                    !root.TryGetProperty(
+                        "items",
+                        out var values) ||
+                    values.ValueKind !=
+                        JsonValueKind.Object)
+                {
+                    throw new InvalidDataException(
+                        "NovaSparx package ID shard is incompatible with this runtime.");
+                }
+
+                items =
+                    new Dictionary<
+                        string,
+                        string>(
+                            StringComparer.OrdinalIgnoreCase);
+
+                foreach (
+                    var property in
+                    values.EnumerateObject())
+                {
+                    if (
+                        property.Value.ValueKind ==
+                        JsonValueKind.String)
+                    {
+                        var value =
+                            property.Value.GetString();
+
+                        if (!string.IsNullOrWhiteSpace(
+                                value))
+                        {
+                            items[
+                                property.Name] =
+                                    value!;
+                        }
+                    }
+                }
+
+                packageIndexShardCache[
+                    shard] =
+                        items;
+            }
+
+            if (!items.TryGetValue(
+                    key,
+                    out var location))
+            {
+                return null;
+            }
+
+            var parts =
+                location.Split(
+                    '\t');
+
+            if (
+                parts.Length != 2)
+            {
+                throw new InvalidDataException(
+                    $"NovaSparx package ID {key} has an invalid location record.");
+            }
+
+            var path =
+                NormalizeAssetPath(
+                    parts[0]);
+
+            var toc =
+                Normalize(
+                    parts[1])
+                    .TrimStart('/');
+
+            if (
+                path.Contains(
+                    "..",
+                    StringComparison.Ordinal) ||
+                toc.Contains(
+                    "..",
+                    StringComparison.Ordinal) ||
+                !path.EndsWith(
+                    ".uasset",
+                    StringComparison.OrdinalIgnoreCase) ||
+                !toc.EndsWith(
+                    ".utoc",
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidDataException(
+                    $"NovaSparx package ID {key} has an unsafe location.");
+            }
+
+            return (
+                path,
+                toc);
+        }
+
+        var externalReaders =
+            new Dictionary<
+                string,
+                (
+                    BrowserSparseIoStoreReader Reader,
+                    FFileManifest TocFile,
+                    FAesKey? Key
+                )>(
+                    StringComparer.OrdinalIgnoreCase);
 
         IoStoreReader targetReader;
 
