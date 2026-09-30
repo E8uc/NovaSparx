@@ -1116,45 +1116,87 @@ internal static class BrowserTextureRuntime
             {
                 importedPackageId = default;
 
-                if (!reference.IsImport || reference.Owner is not IoPackage ownerPackage)
+                if (
+                    !reference.IsImport ||
+                    reference.Owner is not IoPackage ownerPackage)
+                {
                     return false;
+                }
 
-                var importMapIndex = -reference.Index - 1;
-                if (importMapIndex < 0 || importMapIndex >= ownerPackage.ImportMap.Length)
+                var importMapIndex =
+                    -reference.Index -
+                    1;
+
+                if (
+                    importMapIndex < 0 ||
+                    importMapIndex >=
+                        ownerPackage.ImportMap.Length)
+                {
                     return false;
+                }
 
-                var objectIndex = ownerPackage.ImportMap[importMapIndex];
+                var objectIndex =
+                    ownerPackage.ImportMap[
+                        importMapIndex];
+
                 if (!objectIndex.IsPackageImport)
                     return false;
 
-                var ownerPackageId = FPackageId.FromName(ownerPackage.Name);
+                var ownerPackageId =
+                    FPackageId.FromName(
+                        ownerPackage.Name);
 
-                CUE4Parse.UE4.IO.Objects.FFilePackageStoreEntry? ownerStoreEntry = null;
+                if (
+                    !provider.Files.ById.TryGetValue(
+                        ownerPackageId,
+                        out var ownerFile) ||
+                    ownerFile is not
+                        FIoStoreEntry ownerEntry)
+                {
+                    return false;
+                }
+
+                var ownerReader =
+                    ownerEntry.IoStoreReader;
+
+                var ownerContainerHeader =
+                    ownerReader.ContainerHeader;
+
+                if (ownerContainerHeader is null)
+                    return false;
+
+                CUE4Parse.UE4.IO.Objects.FFilePackageStoreEntry?
+                    ownerStoreEntry =
+                        null;
 
                 var ownerStoreIndex =
                     Array.IndexOf(
-                        containerHeader.PackageIds,
+                        ownerContainerHeader.PackageIds,
                         ownerPackageId);
 
-                if (ownerStoreIndex >= 0 &&
-                    ownerStoreIndex < containerHeader.StoreEntries.Length)
+                if (
+                    ownerStoreIndex >= 0 &&
+                    ownerStoreIndex <
+                        ownerContainerHeader.StoreEntries.Length)
                 {
                     ownerStoreEntry =
-                        containerHeader.StoreEntries[
+                        ownerContainerHeader.StoreEntries[
                             ownerStoreIndex];
                 }
                 else
                 {
                     var optionalStoreIndex =
                         Array.IndexOf(
-                            containerHeader.OptionalSegmentPackageIds,
+                            ownerContainerHeader.OptionalSegmentPackageIds,
                             ownerPackageId);
 
-                    if (optionalStoreIndex >= 0 &&
-                        optionalStoreIndex < containerHeader.OptionalSegmentStoreEntries.Length)
+                    if (
+                        optionalStoreIndex >= 0 &&
+                        optionalStoreIndex <
+                            ownerContainerHeader.OptionalSegmentStoreEntries.Length)
                     {
                         ownerStoreEntry =
-                            containerHeader.OptionalSegmentStoreEntries[
+                            ownerContainerHeader.OptionalSegmentStoreEntries[
                                 optionalStoreIndex];
                     }
                 }
@@ -1170,8 +1212,12 @@ internal static class BrowserTextureRuntime
                     ownerStoreEntry
                         .ImportedPackages;
 
-                if (packageImport.ImportedPackageIndex >= ownerImports.Length)
+                if (
+                    packageImport.ImportedPackageIndex >=
+                    ownerImports.Length)
+                {
                     return false;
+                }
 
                 importedPackageId =
                     ownerImports[
@@ -1191,22 +1237,34 @@ internal static class BrowserTextureRuntime
                     : null;
             }
 
-            string? ResolveReferencePath(CUE4Parse.UE4.Objects.UObject.FPackageIndex reference)
+            string? ResolveReferencePath(
+                CUE4Parse.UE4.Objects.UObject.FPackageIndex reference)
             {
-                var direct = reference.ResolvedObject?.GetPathName() ?? string.Empty;
-                if (!string.IsNullOrWhiteSpace(direct))
+                var direct =
+                    reference.ResolvedObject
+                        ?.GetPathName() ??
+                    string.Empty;
+
+                if (!string.IsNullOrWhiteSpace(
+                        direct))
+                {
                     return direct;
+                }
 
-                if (!TryResolveImportedPackageId(reference, out var importedPackageId))
+                if (
+                    !TryResolveImportedPackageId(
+                        reference,
+                        out var importedPackageId))
+                {
                     return null;
+                }
 
-                var importedEntry =
-                    ResolvePackageEntryById(
-                        provider,
-                        targetReader,
-                        importedPackageId);
-
-                if (importedEntry is null ||
+                if (
+                    !provider.Files.ById.TryGetValue(
+                        importedPackageId,
+                        out var importedFile) ||
+                    importedFile is not
+                        FIoStoreEntry importedEntry ||
                     importedEntry.Path.StartsWith(
                         "NonIndexed/",
                         StringComparison.OrdinalIgnoreCase))
