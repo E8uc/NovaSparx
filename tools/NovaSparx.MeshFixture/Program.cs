@@ -1,5 +1,6 @@
 // Offline reference capture, never a hosted endpoint. No external rendered images.
 using System.Buffers.Binary;
+using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
 using CUE4Parse.FileProvider;
@@ -167,20 +168,149 @@ if (
     return;
 }
 
+var requested =
+    (
+        Environment.GetEnvironmentVariable(
+            "NOVASPARX_MESH_PATH")
+        ??
+        "fortnitegame/plugins/gamefeatures/juno/figurecosmetics/content/props/emote/callwaiting/mesh/sm_callwaiting.uasset"
+    )
+    .Replace('\\', '/')
+    .Trim()
+    .ToLowerInvariant();
+
+static byte LocationShard(
+    string value)
+{
+    uint hash = 2166136261;
+
+    foreach (var item in System.Text.Encoding.UTF8.GetBytes(value.ToLowerInvariant()))
+    {
+        hash ^= item;
+        hash = unchecked(hash * 16777619);
+    }
+
+    return (byte)(hash & 0xff);
+}
+
+static string? LookupContainerToc(
+    string root,
+    string assetPath)
+{
+    var shardPath =
+        Path.Combine(
+            root,
+            $"{LocationShard(assetPath):x2}.json.gz");
+
+    if (!File.Exists(shardPath))
+        return null;
+
+    using var file =
+        File.OpenRead(shardPath);
+
+    using var gzip =
+        new GZipStream(
+            file,
+            CompressionMode.Decompress);
+
+    using var doc =
+        JsonDocument.Parse(gzip);
+
+    if (!doc.RootElement.TryGetProperty("items", out var items) ||
+        !items.TryGetProperty(assetPath, out var value) ||
+        value.ValueKind != JsonValueKind.String)
+    {
+        return null;
+    }
+
+    var toc =
+        value.GetString()
+            ?.Replace('\\', '/')
+            .Trim();
+
+    return string.IsNullOrWhiteSpace(toc)
+        ? null
+        : toc;
+}
+
+var targetTocPath =
+    LookupContainerToc(
+        Path.Combine("web", "location-index"),
+        requested)
+    ??
+    LookupContainerToc(
+        Path.Combine("web", "studio-location-index"),
+        requested)
+    ??
+    throw new InvalidDataException(
+        $"Reported Mesh is absent from both browser location indices: {requested}");
+
 using var provider = new StreamedFileProvider("Fortnite", versions, StringComparer.OrdinalIgnoreCase);
 var files = manifest.Files.ToDictionary(f => f.FileName.Replace('\\', '/'), StringComparer.OrdinalIgnoreCase);
 var tocs = new Dictionary<string, byte[]>();
 var budget = new ReadBudget();
-foreach (var name in new[] { "global.utoc", "pakchunk1009-WindowsClient.utoc" })
+foreach (var name in new[] { "global.utoc", targetTocPath })
 {
-    var file = manifest.Files.Single(f => f.FileName.EndsWith("/" + name, StringComparison.OrdinalIgnoreCase));
-    await using var stream = file.GetStream();
-    if (stream.Length > 2 * 1024 * 1024) throw new InvalidDataException("TOC fixture exceeds 2 MiB");
-    var bytes = new byte[checked((int)stream.Length)];
-    await stream.ReadExactlyAsync(bytes, timeout.Token);
-    tocs[name] = bytes;
-    provider.RegisterVfs(new FByteArchive(file.FileName, bytes, versions), null,
-        path => new FStreamArchive(path, new BoundedReads(files[path.Replace('\\', '/')].GetStream(), budget, timeout.Token), versions));
+    var normalizedName =
+        name.Replace('\\', '/');
+
+    var file =
+        manifest.Files.SingleOrDefault(
+            f =>
+                f.FileName
+                    .Replace('\\', '/')
+                    .Equals(
+                        normalizedName,
+                        StringComparison.OrdinalIgnoreCase))
+        ??
+        manifest.Files.Single(
+            f =>
+                f.FileName
+                    .Replace('\\', '/')
+                    .EndsWith(
+                        "/" + Path.GetFileName(normalizedName),
+                        StringComparison.OrdinalIgnoreCase));
+
+    await using var stream =
+        file.GetStream();
+
+    var maxTocBytes =
+        normalizedName.EndsWith(
+            "global.utoc",
+            StringComparison.OrdinalIgnoreCase)
+            ? 2L * 1024 * 1024
+            : 128L * 1024 * 1024;
+
+    if (stream.Length > maxTocBytes)
+        throw new InvalidDataException(
+            $"TOC fixture exceeds bounded desktop reference budget: {file.FileName} ({stream.Length} > {maxTocBytes}).");
+
+    var bytes =
+        new byte[
+            checked(
+                (int)stream.Length)];
+
+    await stream.ReadExactlyAsync(
+        bytes,
+        timeout.Token);
+
+    tocs[Path.GetFileName(normalizedName)] =
+        bytes;
+
+    provider.RegisterVfs(
+        new FByteArchive(
+            file.FileName,
+            bytes,
+            versions),
+        null,
+        path =>
+            new FStreamArchive(
+                path,
+                new BoundedReads(
+                    files[path.Replace('\\', '/')].GetStream(),
+                    budget,
+                    timeout.Token),
+                versions));
 }
 await provider.MountAsync();
 await provider.SubmitKeysAsync(keys);
@@ -193,16 +323,6 @@ var global = (IoStoreReader)provider.GetArchive("global.utoc");
 var scripts = global.Read(new FIoChunkId(0, 0, EIoChunkType5.ScriptObjects));
 
 
-var requested =
-    (
-        Environment.GetEnvironmentVariable(
-            "NOVASPARX_MESH_PATH")
-        ??
-        "fortnitegame/plugins/gamefeatures/juno/figurecosmetics/content/props/emote/callwaiting/mesh/sm_callwaiting.uasset"
-    )
-    .Replace('\\', '/')
-    .Trim()
-    .ToLowerInvariant();
 var entry = provider.Files.Values.OfType<FIoStoreEntry>().Single(f =>
     f.IsPackageData && f.Path.Equals(requested, StringComparison.OrdinalIgnoreCase));
 var targetReader = (IoStoreReader)entry.IoStoreReader;
