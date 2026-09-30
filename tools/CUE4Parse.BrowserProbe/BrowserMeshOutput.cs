@@ -280,6 +280,8 @@ internal static partial class BrowserMeshOutput
             writer.WriteStartObject();
             writer.WriteString("path", path);
             writer.WriteNumber("lodIndex", lodIndex);
+            writer.WriteNumber("lodCount", lods.Length);
+            writer.WriteBoolean("lodFallback", lodIndex > 0);
             writer.WriteNumber("materialSlotCount", mesh.Materials.Length);
             writer.WriteStartArray("materialPaths");
             foreach (var value in materialPaths) writer.WriteStringValue(value);
