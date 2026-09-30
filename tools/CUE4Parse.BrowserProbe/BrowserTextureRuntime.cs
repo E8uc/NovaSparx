@@ -1083,15 +1083,19 @@ internal static class BrowserTextureRuntime
                             .ImportedPackageIndex];
 
                 var importedEntry =
-                    ResolvePackageEntryById(
-                        provider,
-                        targetReader,
+                    await EnsurePackageEntryAsync(
                         importedPackageId)
                     ?? throw new InvalidDataException(
-                        $"StaticMesh material package {importedPackageId} is not present in the target IoStore TOC.");
+                        $"StaticMesh material package {importedPackageId.id:x16} is absent from the NovaSparx package index.");
 
-                materialChunkIds.Add(
-                    importedEntry.ChunkId);
+                if (
+                    ReferenceEquals(
+                        importedEntry.IoStoreReader,
+                        targetReader))
+                {
+                    materialChunkIds.Add(
+                        importedEntry.ChunkId);
+                }
             }
 
             if (materialChunkIds.Count > 0)
