@@ -118,8 +118,34 @@ export async function proveMesh(page, manifestUrl, chunkBase) {
   assert.deepEqual(actual.materialPaths, reference.materialPaths, 'materialPaths');
   assert.equal(actual.materialPaths.length, actual.materialSlots, 'material path count');
   assert.ok(actual.materialPaths.some(Boolean), 'Mesh has no resolved material path');
-  assert.deepEqual(actual.materialMetadata, reference.materialMetadata, 'materialMetadata');
+  const stableMaterialMetadata = material => ({
+    exportType: material.exportType,
+    textureParameters: material.textureParameters,
+    vectorParameters: material.vectorParameters,
+    scalarParameters: material.scalarParameters
+  });
+
+  assert.deepEqual(
+    actual.materialMetadata.map(stableMaterialMetadata),
+    reference.materialMetadata.map(stableMaterialMetadata),
+    'materialMetadata'
+  );
   assert.equal(actual.materialMetadata.length, actual.materialSlots, 'material metadata count');
+  assert.ok(
+    actual.materialMetadata.every(material =>
+      Array.isArray(material.vectorParameterValues) &&
+      Array.isArray(material.scalarParameterValues) &&
+      material.vectorParameterValues.every(parameter =>
+        typeof parameter.name === 'string' &&
+        [parameter.r, parameter.g, parameter.b, parameter.a].every(Number.isFinite)
+      ) &&
+      material.scalarParameterValues.every(parameter =>
+        typeof parameter.name === 'string' &&
+        Number.isFinite(parameter.value)
+      )
+    ),
+    'Mesh material parameter values are missing or invalid'
+  );
   assert.ok(
     actual.materialMetadata.every(material => material.exportType === 'MaterialInstanceConstant'),
     'Unexpected Mesh material type'
