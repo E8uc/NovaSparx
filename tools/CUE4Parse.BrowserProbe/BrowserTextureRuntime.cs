@@ -1028,8 +1028,24 @@ internal static class BrowserTextureRuntime
             var materialChunkIds =
                 new HashSet<FIoChunkId>();
 
-            foreach (var material in mesh.Materials)
+            var previewSelection =
+                BrowserMeshOutput.SelectPreview(
+                    mesh);
+
+            foreach (var slotIndex in
+                     previewSelection.MaterialSlots)
             {
+                if (
+                    slotIndex < 0 ||
+                    slotIndex >= mesh.Materials.Length)
+                {
+                    throw new InvalidDataException(
+                        "StaticMesh preview LOD references a material slot outside the Mesh material table.");
+                }
+
+                var material =
+                    mesh.Materials[
+                        slotIndex];
                 cancellationToken.ThrowIfCancellationRequested();
 
                 if (material is null ||
@@ -1044,7 +1060,7 @@ internal static class BrowserTextureRuntime
                         meshPackage))
                 {
                     throw new InvalidDataException(
-                        "StaticMesh material reference owner does not match the Mesh package.");
+                        $"StaticMesh material slot {slotIndex} reference owner does not match the Mesh package.");
                 }
 
                 var importMapIndex =
@@ -1054,7 +1070,7 @@ internal static class BrowserTextureRuntime
                     importMapIndex >= meshPackage.ImportMap.Length)
                 {
                     throw new InvalidDataException(
-                        "StaticMesh material import index is outside the package import map.");
+                        $"StaticMesh material slot {slotIndex} import index is outside the package import map.");
                 }
 
                 var objectIndex =
@@ -1074,7 +1090,7 @@ internal static class BrowserTextureRuntime
                     importedPackageIds.Length)
                 {
                     throw new InvalidDataException(
-                        "StaticMesh material imported-package index is outside the package store entry.");
+                        $"StaticMesh material slot {slotIndex} imported-package index is outside the package store entry.");
                 }
 
                 var importedPackageId =
