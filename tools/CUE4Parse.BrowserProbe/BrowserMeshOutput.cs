@@ -91,10 +91,25 @@ internal static partial class BrowserMeshOutput
                 // FModel accepts any UMaterialInterface here and asks CUE4Parse
                 // for the effective material. Restricting browser previews to
                 // MaterialInstanceConstant made otherwise-valid StaticMeshes fail.
-                var effectiveParameters = new CMaterialParams2();
-                loadedMaterial.GetParams(
-                    effectiveParameters,
-                    EMaterialDepth.AllLayers);
+                var effectiveParameters =
+                    new CMaterialParams2();
+
+                try
+                {
+                    loadedMaterial.GetParams(
+                        effectiveParameters,
+                        EMaterialDepth.AllLayers);
+                }
+                catch when (
+                    loadedMaterial is
+                        UMaterialInstanceConstant)
+                {
+                    // Some Fortnite material instances reference a parent in a
+                    // third IoStore container. The direct overrides remain
+                    // valid and are enough for the browser base-color preview,
+                    // so do not discard the whole Mesh when inherited params
+                    // are temporarily unavailable.
+                }
 
                 TextureParameterMetadata DescribeTexture(
                     string name,
