@@ -86,6 +86,11 @@ if (texturePathArgument is not null)
             args,
             "--resolve-texture-aes-api=");
 
+    var packageIndexBaseUrl =
+        RequiredArgument(
+            args,
+            "--resolve-texture-package-index-base=");
+
     var maxSizeArgument =
         args.FirstOrDefault(
             argument =>
@@ -119,6 +124,7 @@ if (texturePathArgument is not null)
         chunkBaseUrl,
         mappingsApiUrl,
         aesApiUrl,
+        packageIndexBaseUrl,
         maxPreviewSize,
         timeout.Token,
         resolveMesh);
