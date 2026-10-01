@@ -5,7 +5,7 @@ using CUE4Parse_Conversion.Sounds;
 internal static partial class BrowserAudioOutput
 {
     private const int MaxAudioBytes =
-        16 * 1024 * 1024;
+        12 * 1024 * 1024;
 
     [JSImport("render", "audio-view")]
     private static partial void Render(
