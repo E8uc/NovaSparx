@@ -575,14 +575,86 @@ try {
     }
   });
 
+  setModuleImports("audio-view", {
+    render(format, encoded, path) {
+      const cleanFormat =
+        String(format || "")
+          .trim()
+          .toUpperCase();
+
+      if (
+        !/^[A-Z0-9_-]{2,16}$/.test(cleanFormat) ||
+        typeof encoded !== "string" ||
+        encoded.length < 8 ||
+        encoded.length > 17 * 1024 * 1024 ||
+        typeof path !== "string" ||
+        !path ||
+        path.length > 1024
+      ) {
+        throw new Error("Invalid browser audio output");
+      }
+
+      let raw;
+
+      try {
+        raw =
+          Uint8Array.from(
+            atob(encoded),
+            character =>
+              character.charCodeAt(0)
+          );
+      } catch {
+        throw new Error(
+          "Browser audio output is not valid base64"
+        );
+      }
+
+      if (
+        raw.byteLength < 4 ||
+        raw.byteLength > 12 * 1024 * 1024
+      ) {
+        throw new Error(
+          "Browser audio byte budget exceeded"
+        );
+      }
+
+      const bytes =
+        raw.buffer;
+
+      postMessage(
+        {
+          type: "audio",
+          path,
+          format: cleanFormat,
+          bytes
+        },
+        [bytes]
+      );
+    }
+  });
+
   const workerUrl =
     new URL(
       globalThis.location.href
     );
 
-  const requestedTest = workerUrl.searchParams.get("test");
-  const meshMode = requestedTest === "resolve-mesh-relay";
-  const test = meshMode ? "resolve-texture-relay" : requestedTest;
+  const requestedTest =
+    workerUrl.searchParams
+      .get("test");
+
+  const meshMode =
+    requestedTest ===
+      "resolve-mesh-relay";
+
+  const audioMode =
+    requestedTest ===
+      "resolve-audio-relay";
+
+  const test =
+    meshMode ||
+    audioMode
+      ? "resolve-texture-relay"
+      : requestedTest;
 
   let restoreFetch =
     () => {};
@@ -690,10 +762,29 @@ try {
               ]
             : [];
 
+  const mappedArgs =
+    meshMode
+      ? args.map(
+          argument =>
+            argument.replace(
+              "--resolve-texture-",
+              "--resolve-mesh-"
+            )
+        )
+      : audioMode
+        ? args.map(
+            argument =>
+              argument.replace(
+                "--resolve-texture-",
+                "--resolve-audio-"
+              )
+          )
+        : args;
+
   const exitCode =
     await runMain(
       getConfig().mainAssemblyName,
-      meshMode ? args.map(arg => arg.replace("--resolve-texture-", "--resolve-mesh-")) : args
+      mappedArgs
     );
 
   restoreFetch?.();

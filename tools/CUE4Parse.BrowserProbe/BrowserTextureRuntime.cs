@@ -6,6 +6,7 @@ using CUE4Parse.FileProvider;
 using CUE4Parse.UE4.Assets;
 using CUE4Parse.UE4.Assets.Exports.Texture;
 using CUE4Parse.UE4.Assets.Exports.StaticMesh;
+using CUE4Parse.UE4.Assets.Exports.Sound;
 using CUE4Parse.UE4.Assets.Exports.Material;
 using CUE4Parse.UE4.Assets.Exports.Material.Parameters;
 using CUE4Parse.UE4.IO;
@@ -38,6 +39,7 @@ internal static class BrowserTextureRuntime
         DynamicallyAccessedMemberTypes.PublicParameterlessConstructor,
         typeof(UTexture2D))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(UStaticMesh))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(USoundWave))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(UMaterial))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(UMaterialInstanceConstant))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(UMaterialInstanceDynamic))]
@@ -66,11 +68,12 @@ internal static class BrowserTextureRuntime
         string packageIndexBaseUrl,
         int maxPreviewSize,
         CancellationToken cancellationToken,
-        bool resolveMesh = false)
+        bool resolveMesh = false,
+        bool resolveAudio = false)
     {
         if (!OperatingSystem.IsBrowser())
             throw new PlatformNotSupportedException(
-                "NovaSparx Texture runtime requires browser-wasm.");
+                "NovaSparx browser asset runtime requires browser-wasm.");
 
         var cleanPath =
             NormalizeAssetPath(
@@ -83,7 +86,7 @@ internal static class BrowserTextureRuntime
 
         if (string.IsNullOrWhiteSpace(cleanPath))
             throw new ArgumentException(
-                "NovaSparx Texture runtime requires an exact asset path.",
+                "NovaSparx browser asset runtime requires an exact asset path.",
                 nameof(assetPath));
 
         if (!cleanPath.EndsWith(
@@ -91,7 +94,7 @@ internal static class BrowserTextureRuntime
                 StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidDataException(
-                "NovaSparx Texture runtime accepts exact .uasset Texture paths only.");
+                "NovaSparx browser asset runtime accepts exact .uasset asset paths only.");
         }
 
         if (string.IsNullOrWhiteSpace(cleanToc) ||
@@ -100,7 +103,7 @@ internal static class BrowserTextureRuntime
                 StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidDataException(
-                "NovaSparx Texture runtime requires an exact IoStore .utoc path.");
+                "NovaSparx browser asset runtime requires an exact IoStore .utoc path.");
         }
 
         maxPreviewSize =
@@ -936,6 +939,21 @@ internal static class BrowserTextureRuntime
             new BrowserMemoryMappings(
                 mappingBytes);
 
+        if (resolveAudio)
+        {
+            ObjectTypeRegistry.RegisterClass(
+                "SoundWave",
+                typeof(USoundWave));
+
+            if (Activator.CreateInstance(
+                    typeof(USoundWave))
+                is not USoundWave)
+            {
+                throw new InvalidOperationException(
+                    "SoundWave constructor is unavailable after browser trimming.");
+            }
+        }
+
         if (resolveMesh)
         {
             ObjectTypeRegistry.RegisterClass(
@@ -989,6 +1007,24 @@ internal static class BrowserTextureRuntime
                 .GetExport(
                     objectName,
                     StringComparison.OrdinalIgnoreCase);
+
+        if (resolveAudio)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (rootObject is not USoundWave sound)
+            {
+                throw new InvalidDataException(
+                    $"Expected SoundWave, received {rootObject.ExportType}.");
+            }
+
+            BrowserAudioOutput.Emit(
+                sound,
+                canonicalPath,
+                cancellationToken);
+
+            return;
+        }
 
         if (resolveMesh)
         {
@@ -1294,7 +1330,7 @@ internal static class BrowserTextureRuntime
         if (rootObject is not UTexture2D texture)
         {
             throw new InvalidDataException(
-                $"The exact package root is {rootObject.GetType().Name}, export type {rootObject.ExportType}; expected UTexture2D.");
+                $"The exact package root is {rootObject.GetType().Name}, export type {rootObject.ExportType}; expected UTexture2D for texture mode.");
         }
 
         var mipIndex =
