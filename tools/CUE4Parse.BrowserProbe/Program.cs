@@ -16,9 +16,37 @@ if (!OperatingSystem.IsBrowser())
     return 2;
 }
 
-var resolveMesh = args.Any(argument => argument.StartsWith("--resolve-mesh-path=", StringComparison.Ordinal));
+var resolveMesh =
+    args.Any(
+        argument =>
+            argument.StartsWith(
+                "--resolve-mesh-path=",
+                StringComparison.Ordinal));
+
+var resolveAudio =
+    args.Any(
+        argument =>
+            argument.StartsWith(
+                "--resolve-audio-path=",
+                StringComparison.Ordinal));
+
 // Reuse the proven bounded IoStore transport; root decoding remains type-specific.
-if (resolveMesh) args = args.Select(argument => argument.Replace("--resolve-mesh-", "--resolve-texture-", StringComparison.Ordinal)).ToArray();
+if (resolveMesh || resolveAudio)
+{
+    args =
+        args.Select(
+            argument =>
+                argument
+                    .Replace(
+                        "--resolve-mesh-",
+                        "--resolve-texture-",
+                        StringComparison.Ordinal)
+                    .Replace(
+                        "--resolve-audio-",
+                        "--resolve-texture-",
+                        StringComparison.Ordinal))
+            .ToArray();
+}
 var texturePathArgument = args.FirstOrDefault(
     argument => argument.StartsWith(
         "--resolve-texture-path=",
@@ -40,7 +68,7 @@ if (texturePathArgument is not null)
         if (value is null)
         {
             throw new ArgumentException(
-                $"Missing required browser Texture runtime argument: {prefix}");
+                $"Missing required browser asset runtime argument: {prefix}");
         }
 
         var result =
@@ -51,7 +79,7 @@ if (texturePathArgument is not null)
                 result))
         {
             throw new ArgumentException(
-                $"Browser Texture runtime argument is empty: {prefix}");
+                $"Browser asset runtime argument is empty: {prefix}");
         }
 
         return result;
@@ -109,7 +137,7 @@ if (texturePathArgument is not null)
             out maxPreviewSize))
     {
         throw new ArgumentException(
-            "Invalid browser Texture max preview size.");
+            "Invalid browser asset max preview size.");
     }
 
     using var timeout =
@@ -127,7 +155,8 @@ if (texturePathArgument is not null)
         packageIndexBaseUrl,
         maxPreviewSize,
         timeout.Token,
-        resolveMesh);
+        resolveMesh,
+        resolveAudio);
 
     return 0;
 }
