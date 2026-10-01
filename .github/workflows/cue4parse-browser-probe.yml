@@ -18,6 +18,53 @@ permissions:
   contents: read
 
 jobs:
+  audio-probe-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        source: [release, master]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check out verified current CUE4Parse master
+        if: matrix.source == 'master'
+        uses: actions/checkout@v4
+        with:
+          repository: FabianFG/CUE4Parse
+          ref: eecbd416f358460e8552de93b4f6157ddd673a85
+          path: tools/upstream-cue4parse
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Install browser WASM workload
+        run: dotnet workload install wasm-tools
+
+      - name: Publish browser audio probe
+        shell: bash
+        env:
+          PROBE_SOURCE: ${{ matrix.source }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ "$PROBE_SOURCE" == "master" ]]; then
+            args+=("-p:CUE4ParseSourceProject=$GITHUB_WORKSPACE/tools/upstream-cue4parse/CUE4Parse/CUE4Parse.csproj" "-p:CUE4PARSE_SKIP_NATIVE=true")
+          fi
+          dotnet publish tools/CUE4Parse.BrowserProbe/CUE4Parse.BrowserProbe.csproj --configuration Release "${args[@]}"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Verify browser audio worker dispatch
+        run: node tools/CUE4Parse.BrowserProbe/audio-worker.selftest.mjs
+
   browser-wasm:
     runs-on: ubuntu-latest
     timeout-minutes: 20
