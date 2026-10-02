@@ -4,8 +4,12 @@ using CUE4Parse_Conversion.Sounds;
 
 internal static partial class BrowserAudioOutput
 {
-    private const int MaxAudioBytes =
+    private const int MaxExtractedAudioBytes =
         12 * 1024 * 1024;
+
+    private const int MaxRenderedAudioBytes =
+        24 * 1024 * 1024 +
+        44;
 
     [JSImport("render", "audio-view")]
     private static partial void Render(
@@ -56,16 +60,44 @@ internal static partial class BrowserAudioOutput
                 "SoundWave contains no decodable audio payload.");
         }
 
-        if (data.Length > MaxAudioBytes)
+        if (
+            data.Length >
+            MaxExtractedAudioBytes)
         {
             throw new InvalidDataException(
-                $"SoundWave exceeds the browser audio byte budget: {data.Length} bytes.");
+                $"SoundWave exceeds the browser extracted-audio byte budget: {data.Length} bytes.");
+        }
+
+        var sourceFormat =
+            format;
+
+        if (
+            sourceFormat.Equals(
+                "RADA",
+                StringComparison.OrdinalIgnoreCase))
+        {
+            data =
+                RadaBrowserDecoder
+                    .DecodeToWav(
+                        data,
+                        token);
+
+            format =
+                "WAV";
         }
 
         token.ThrowIfCancellationRequested();
 
+        if (
+            data.Length >
+            MaxRenderedAudioBytes)
+        {
+            throw new InvalidDataException(
+                $"Decoded SoundWave exceeds the browser rendered-audio byte budget: {data.Length} bytes.");
+        }
+
         Console.WriteLine(
-            $"RUNTIME_AUDIO_BROWSER_OK|{path}|{format}|bytes={data.Length}|streaming={sound.bStreaming}");
+            $"RUNTIME_AUDIO_BROWSER_OK|{path}|{sourceFormat}->{format}|bytes={data.Length}|streaming={sound.bStreaming}");
 
         Render(
             format,
