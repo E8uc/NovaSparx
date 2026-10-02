@@ -1159,6 +1159,19 @@ internal static class BrowserTextureRuntime
                     $"Expected SoundWave, received {rootObject.ExportType}.");
             }
 
+            if (
+                String.Equals(
+                    rootObject.ExportType,
+                    "MetaSoundSource",
+                    StringComparison.OrdinalIgnoreCase) ||
+                rootObject.GetType().Name.Contains(
+                    "MetaSoundSource",
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidDataException(
+                    "MetaSoundSource is a procedural template and does not contain a directly playable encoded SoundWave. Resolve a linked WaveAsset/SoundWave instead.");
+            }
+
             BrowserAudioOutput.Emit(
                 sound,
                 canonicalPath,
