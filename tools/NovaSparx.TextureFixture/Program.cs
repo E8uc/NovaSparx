@@ -86,7 +86,7 @@ foreach (var request in tocRequests.Distinct(StringComparer.OrdinalIgnoreCase))
     });
 
     await using var stream = file.GetStream();
-    if (stream.Length > 2 * 1024 * 1024) throw new InvalidDataException("TOC fixture exceeds 2 MiB");
+    if (stream.Length > 32 * 1024 * 1024) throw new InvalidDataException("TOC fixture exceeds the 32 MiB browser TOC budget");
     var bytes = new byte[checked((int)stream.Length)];
     await stream.ReadExactlyAsync(bytes, timeout.Token);
     var tocName = Path.GetFileName(file.FileName.Replace('\\', '/'));
