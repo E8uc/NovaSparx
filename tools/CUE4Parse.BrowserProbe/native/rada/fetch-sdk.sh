@@ -21,3 +21,18 @@ test -f "$SRC/Src/RadAudio/radaudio_decoder.c"
 
 rm -rf "$SDK"
 cp -R "$SRC" "$SDK"
+
+# The shipped rrCore endian helpers cover iOS/Android but omit the otherwise
+# supported Emscripten platform. Use the same portable byte-swap path for wasm.
+python3 - "$SDK/Src/RadAudio/rrCore.h" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+old = "#elif defined(__RADIPHONE__) || defined(__RADANDROID__)"
+new = "#elif defined(__RADIPHONE__) || defined(__RADANDROID__) || defined(__RADEMSCRIPTEN__)"
+if old not in text:
+    raise SystemExit("rrCore Emscripten endian patch point not found")
+path.write_text(text.replace(old, new, 1))
+PY
