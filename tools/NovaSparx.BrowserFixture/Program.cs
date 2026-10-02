@@ -80,12 +80,22 @@ foreach (
         continue;
     }
 
+    var key =
+        keys
+            .Where(
+                pair =>
+                    pair.Key ==
+                    toc.Header
+                        .EncryptionKeyGuid)
+            .Select(
+                pair =>
+                    pair.Value)
+            .FirstOrDefault();
+
     if (
         toc.EncryptionMethod !=
             EIoEncryptionMethod.AES_CTR ||
-        !keys.TryGetValue(
-            toc.Header.EncryptionKeyGuid,
-            out var key))
+        key is null)
     {
         continue;
     }
