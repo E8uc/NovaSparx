@@ -104,9 +104,14 @@ NOVASPARX_EXPORT int novasparx_rada_probe(
         return -3;
     }
 
+    const uint32_t output_channels =
+        channels > 2
+            ? 2
+            : channels;
+
     const uint64_t pcm_bytes =
         header->frame_count *
-        (uint64_t)channels *
+        (uint64_t)output_channels *
         sizeof(int16_t);
 
     if (
@@ -117,7 +122,7 @@ NOVASPARX_EXPORT int novasparx_rada_probe(
     }
 
     *out_sample_rate = sample_rate;
-    *out_channels = channels;
+    *out_channels = output_channels;
     *out_frames = header->frame_count;
     *out_pcm_bytes = (uint32_t)pcm_bytes;
 
@@ -165,9 +170,14 @@ NOVASPARX_EXPORT int novasparx_rada_decode_pcm16(
         return -3;
     }
 
+    const uint32_t output_channels =
+        channels > 2
+            ? 2
+            : channels;
+
     const uint64_t required_bytes_64 =
         header->frame_count *
-        (uint64_t)channels *
+        (uint64_t)output_channels *
         sizeof(int16_t);
 
     if (
@@ -350,24 +360,91 @@ NOVASPARX_EXPORT int novasparx_rada_decode_pcm16(
         }
 
         for (
-            uint32_t channel = 0;
-            channel < channels;
-            ++channel)
+            uint32_t frame = 0;
+            frame < frames_to_write;
+            ++frame)
         {
-            const float* input =
-                deinterleaved +
-                (size_t)
-                    RadADecodeBlock_MaxOutputFrames *
-                    channel;
+            if (channels <= 2)
+            {
+                for (
+                    uint32_t channel = 0;
+                    channel < channels;
+                    ++channel)
+                {
+                    const float* input =
+                        deinterleaved +
+                        (size_t)
+                            RadADecodeBlock_MaxOutputFrames *
+                            channel;
+
+                    float value =
+                        input[frame] *
+                        32768.0f;
+
+                    if (value > 32767.0f)
+                        value = 32767.0f;
+                    else if (value < -32768.0f)
+                        value = -32768.0f;
+
+                    output[
+                        (frames_written + frame) *
+                            output_channels +
+                        channel] =
+                        (int16_t)value;
+                }
+
+                continue;
+            }
+
+            float left = 0.0f;
+            float right = 0.0f;
+            uint32_t left_count = 0;
+            uint32_t right_count = 0;
 
             for (
-                uint32_t frame = 0;
-                frame < frames_to_write;
-                ++frame)
+                uint32_t channel = 0;
+                channel < channels;
+                ++channel)
+            {
+                const float* input =
+                    deinterleaved +
+                    (size_t)
+                        RadADecodeBlock_MaxOutputFrames *
+                        channel;
+
+                if ((channel & 1U) == 0)
+                {
+                    left += input[frame];
+                    left_count++;
+                }
+                else
+                {
+                    right += input[frame];
+                    right_count++;
+                }
+            }
+
+            if (left_count)
+                left /= (float)left_count;
+
+            if (right_count)
+                right /= (float)right_count;
+            else
+                right = left;
+
+            float values[2] =
+            {
+                left * 32768.0f,
+                right * 32768.0f
+            };
+
+            for (
+                uint32_t channel = 0;
+                channel < 2;
+                ++channel)
             {
                 float value =
-                    input[frame] *
-                    32768.0f;
+                    values[channel];
 
                 if (value > 32767.0f)
                     value = 32767.0f;
@@ -376,7 +453,7 @@ NOVASPARX_EXPORT int novasparx_rada_decode_pcm16(
 
                 output[
                     (frames_written + frame) *
-                        channels +
+                        output_channels +
                     channel] =
                     (int16_t)value;
             }
@@ -392,7 +469,7 @@ NOVASPARX_EXPORT int novasparx_rada_decode_pcm16(
 
     const uint64_t produced_bytes_64 =
         frames_written *
-        channels *
+        output_channels *
         sizeof(int16_t);
 
     if (
