@@ -7,7 +7,7 @@ internal static unsafe class RadaBrowserDecoder
         24 * 1024 * 1024;
 
     [DllImport(
-        "__Internal",
+        "rada_bridge",
         EntryPoint =
             "novasparx_rada_probe")]
     private static extern int Probe(
@@ -19,7 +19,7 @@ internal static unsafe class RadaBrowserDecoder
         uint* pcmBytes);
 
     [DllImport(
-        "__Internal",
+        "rada_bridge",
         EntryPoint =
             "novasparx_rada_decode_pcm16")]
     private static extern int DecodePcm16(
