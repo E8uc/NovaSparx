@@ -7,9 +7,18 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <WasmMainJSPath>main.js</WasmMainJSPath>
+    <WasmBuildNative>true</WasmBuildNative>
+    <EmccExtraCFlags>-DUSING_EGT -DRADA_WRAP=UERA -DRAD_USES_SSE3= -DRAD_USES_SSSE3= -I$(MSBuildProjectDirectory)/native/rada/SDK/Include -I$(MSBuildProjectDirectory)/native/rada/SDK/Src/RadAudio</EmccExtraCFlags>
   </PropertyGroup>
 
   <ItemGroup>
+    <NativeFileReference Include="native/rada/rada_bridge.cpp" />
+    <NativeFileReference Include="native/rada/SDK/Src/RadA/rada_decode.cpp" />
+    <NativeFileReference Include="native/rada/SDK/Src/RadAudio/radaudio_decoder.c" />
+    <NativeFileReference Include="native/rada/SDK/Src/RadAudio/radaudio_mdct.cpp" />
+    <EmccExportedFunction Include="_novasparx_rada_probe" />
+    <EmccExportedFunction Include="_novasparx_rada_decode_pcm16" />
+
     <EmbeddedResource Include="texture-fixture.json" LogicalName="texture-package-fixture.json" Condition="Exists('texture-fixture.json')" />
     <PackageReference Include="CUE4Parse-Conversion" Version="1.2.2.202609" />
     <EmbeddedResource Include="fixture.json" LogicalName="real-utoc-fixture.json" Condition="Exists('fixture.json')" />
@@ -18,4 +27,7 @@
     <PackageReference Include="EpicManifestParser" Version="3.0.0-preview.1" />
     <PackageReference Include="Microsoft.Bcl.Memory" Version="9.0.14" />
   </ItemGroup>
+  <Target Name="FetchRadaSdk" BeforeTargets="PrepareForBuild">
+    <Exec Command="bash &quot;$(MSBuildProjectDirectory)/native/rada/fetch-sdk.sh&quot;" />
+  </Target>
 </Project>
