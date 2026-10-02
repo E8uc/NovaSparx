@@ -8,7 +8,6 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <WasmMainJSPath>main.js</WasmMainJSPath>
     <WasmBuildNative>true</WasmBuildNative>
-    <EmccExtraCFlags>-DUSING_EGT -DRADA_WRAP=UERA -DRAD_USES_SSE3= -DRAD_USES_SSSE3= -I$(MSBuildProjectDirectory)/native/rada/SDK/Include -I$(MSBuildProjectDirectory)/native/rada/SDK/Src/RadAudio</EmccExtraCFlags>
   </PropertyGroup>
 
   <ItemGroup>
@@ -27,6 +26,20 @@
     <PackageReference Include="EpicManifestParser" Version="3.0.0-preview.1" />
     <PackageReference Include="Microsoft.Bcl.Memory" Version="9.0.14" />
   </ItemGroup>
+  <Target Name="NovaSparxRadaCompileFlags"
+          BeforeTargets="_WasmWriteRspForCompilingNativeSourceFiles">
+    <ItemGroup>
+      <_WasmCFlags Include="-DUSING_EGT" />
+      <_WasmCFlags Include="-DRADA_WRAP=UERA" />
+      <_WasmCFlags Include="-DRAD_USES_SSE3=" />
+      <_WasmCFlags Include="-DRAD_USES_SSSE3=" />
+      <_WasmCFlags Include="-I$(MSBuildProjectDirectory)/native/rada/SDK/Include" />
+      <_WasmCFlags Include="-I$(MSBuildProjectDirectory)/native/rada/SDK/Src/RadAudio" />
+    </ItemGroup>
+    <Message Importance="High"
+             Text="NovaSparx RADA browser-WASM compile flags enabled." />
+  </Target>
+
   <Target Name="FetchRadaSdk" BeforeTargets="PrepareForBuild">
     <Exec Command="bash &quot;$(MSBuildProjectDirectory)/native/rada/fetch-sdk.sh&quot;" />
   </Target>
