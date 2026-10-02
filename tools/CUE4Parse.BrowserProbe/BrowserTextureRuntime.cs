@@ -828,6 +828,147 @@ internal static class BrowserTextureRuntime
                             .ChunkId)
                 .ToList();
 
+        if (resolveAudio)
+        {
+            var payloadFiles =
+                new Dictionary<
+                    string,
+                    CUE4Parse.FileProvider.Objects.GameFile>(
+                        StringComparer.OrdinalIgnoreCase);
+
+            var packageStem =
+                Path.ChangeExtension(
+                    canonicalPath,
+                    null) ??
+                canonicalPath;
+
+            for (
+                var chunkIndex = 0;
+                chunkIndex <
+                    targetReader
+                        .TocResource
+                        .ChunkIds
+                        .Length;
+                chunkIndex++)
+            {
+                var chunk =
+                    targetReader
+                        .TocResource
+                        .ChunkIds[
+                            chunkIndex];
+
+                if (
+                    chunk.ChunkId !=
+                        targetEntry
+                            .ChunkId
+                            .ChunkId)
+                {
+                    continue;
+                }
+
+                var chunkType =
+                    (EIoChunkType5)
+                        chunk.ChunkType;
+
+                if (
+                    chunkType is not
+                        EIoChunkType5.BulkData and not
+                        EIoChunkType5.OptionalBulkData and not
+                        EIoChunkType5.MemoryMappedBulkData)
+                {
+                    continue;
+                }
+
+                // FIoChunkId stores the 16-bit chunk index in network order.
+                // Bulk-data cooked indices are serialized in host order and
+                // use .NNN payload suffixes when non-default.
+                var cookedIndex =
+                    (ushort)(
+                        (
+                            chunk._chunkIndex >>
+                            8
+                        ) |
+                        (
+                            chunk._chunkIndex <<
+                            8
+                        ));
+
+                string payloadPath;
+
+                if (
+                    chunkType ==
+                    EIoChunkType5
+                        .BulkData)
+                {
+                    payloadPath =
+                        cookedIndex == 0
+                            ? packageStem +
+                              ".ubulk"
+                            : packageStem +
+                              "." +
+                              cookedIndex
+                                  .ToString(
+                                      "D3") +
+                              ".ubulk";
+                }
+                else if (
+                    chunkType ==
+                    EIoChunkType5
+                        .OptionalBulkData)
+                {
+                    payloadPath =
+                        cookedIndex == 0
+                            ? packageStem +
+                              ".uptnl"
+                            : packageStem +
+                              "." +
+                              cookedIndex
+                                  .ToString(
+                                      "D3") +
+                              ".uptnl";
+                }
+                else
+                {
+                    payloadPath =
+                        cookedIndex == 0
+                            ? packageStem +
+                              ".m.ubulk"
+                            : packageStem +
+                              "." +
+                              cookedIndex
+                                  .ToString(
+                                      "D3") +
+                              ".mubulk";
+                }
+
+                if (
+                    provider.Files
+                        .ContainsKey(
+                            payloadPath))
+                {
+                    continue;
+                }
+
+                payloadFiles[
+                    payloadPath] =
+                        new FIoStoreEntry(
+                            targetReader,
+                            payloadPath,
+                            checked(
+                                (uint)
+                                chunkIndex));
+            }
+
+            if (
+                payloadFiles.Count >
+                0)
+            {
+                provider.Files
+                    .AddFiles(
+                        payloadFiles);
+            }
+        }
+
         targetChunkIds.Add(
             new FIoChunkId(
                 targetReader
@@ -1536,8 +1677,17 @@ internal static class BrowserTextureRuntime
         var warmed =
             new HashSet<int>();
 
-        foreach (var chunkId in
-                 chunkIds.Distinct())
+        foreach (
+            var chunkId in
+                chunkIds
+                    .GroupBy(
+                        chunk => (
+                            chunk.ChunkId,
+                            chunk._chunkIndex,
+                            chunk.ChunkType))
+                    .Select(
+                        group =>
+                            group.First()))
         {
             cancellationToken
                 .ThrowIfCancellationRequested();

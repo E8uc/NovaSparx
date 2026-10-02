@@ -1,4 +1,5 @@
 // Offline reference capture, never a hosted endpoint. No external rendered images.
+using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
 using CUE4Parse.FileProvider;
@@ -21,14 +22,75 @@ using var provider = new StreamedFileProvider("Fortnite", versions, StringCompar
 var files = manifest.Files.ToDictionary(f => f.FileName.Replace('\\', '/'), StringComparer.OrdinalIgnoreCase);
 var tocs = new Dictionary<string, byte[]>();
 var budget = new ReadBudget();
-foreach (var name in new[] { "global.utoc", "pakchunk1002-WindowsClient.utoc" })
+
+var targetNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
 {
-    var file = manifest.Files.Single(f => f.FileName.EndsWith("/" + name, StringComparison.OrdinalIgnoreCase));
+    "T_Wrap_faithPerch_A_MSk", "T_Wrap_faithPerch_A_B", "T_Emote_FaithPerch_SoftGlow"
+};
+
+var targetTocs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+var matchedTargets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+var locationIndexRoot = Path.Combine("web", "location-index");
+
+foreach (var shardPath in Directory.EnumerateFiles(locationIndexRoot, "*.json.gz").OrderBy(path => path, StringComparer.OrdinalIgnoreCase))
+{
+    await using var fileStream = File.OpenRead(shardPath);
+    await using var gzip = new GZipStream(fileStream, CompressionMode.Decompress);
+    using var document = await JsonDocument.ParseAsync(gzip, cancellationToken: timeout.Token);
+
+    if (!document.RootElement.TryGetProperty("items", out var items) ||
+        items.ValueKind != JsonValueKind.Object)
+    {
+        continue;
+    }
+
+    foreach (var item in items.EnumerateObject())
+    {
+        var assetName = Path.GetFileNameWithoutExtension(item.Name);
+        if (!targetNames.Contains(assetName))
+            continue;
+
+        var tocPath = item.Value.GetString();
+        if (string.IsNullOrWhiteSpace(tocPath) ||
+            !tocPath.EndsWith(".utoc", StringComparison.OrdinalIgnoreCase))
+        {
+            continue;
+        }
+
+        matchedTargets.Add(assetName);
+        targetTocs.Add(tocPath.Replace('\\', '/'));
+    }
+
+    if (matchedTargets.Count == targetNames.Count)
+        break;
+}
+
+if (matchedTargets.Count != targetNames.Count || targetTocs.Count < 1)
+{
+    throw new InvalidDataException(
+        $"Location index did not resolve every exact Texture target: {matchedTargets.Count}/{targetNames.Count}.");
+}
+
+var tocRequests = new List<string> { "global.utoc" };
+tocRequests.AddRange(targetTocs.OrderBy(value => value, StringComparer.OrdinalIgnoreCase));
+
+foreach (var request in tocRequests.Distinct(StringComparer.OrdinalIgnoreCase))
+{
+    var normalizedRequest = request.Replace('\\', '/');
+    var file = manifest.Files.Single(candidate =>
+    {
+        var candidatePath = candidate.FileName.Replace('\\', '/');
+        return candidatePath.Equals(normalizedRequest, StringComparison.OrdinalIgnoreCase) ||
+               candidatePath.EndsWith("/" + normalizedRequest.TrimStart('/'), StringComparison.OrdinalIgnoreCase) ||
+               candidatePath.EndsWith("/" + Path.GetFileName(normalizedRequest), StringComparison.OrdinalIgnoreCase);
+    });
+
     await using var stream = file.GetStream();
-    if (stream.Length > 2 * 1024 * 1024) throw new InvalidDataException("TOC fixture exceeds 2 MiB");
+    if (stream.Length > 32 * 1024 * 1024) throw new InvalidDataException("TOC fixture exceeds the 32 MiB browser TOC budget");
     var bytes = new byte[checked((int)stream.Length)];
     await stream.ReadExactlyAsync(bytes, timeout.Token);
-    tocs[name] = bytes;
+    var tocName = Path.GetFileName(file.FileName.Replace('\\', '/'));
+    tocs[tocName] = bytes;
     provider.RegisterVfs(new FByteArchive(file.FileName, bytes, versions), null,
         path => new FStreamArchive(path, new BoundedReads(files[path.Replace('\\', '/')].GetStream(), budget, timeout.Token), versions));
 }
@@ -75,10 +137,6 @@ if (ioStorePackageCount < 1 ||
 TextureDecoder.UseAssetRipperTextureDecoder = true;
 var failures = new List<object>();
 var selected = new List<object>();
-var targetNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-{
-    "T_Wrap_faithPerch_A_MSk", "T_Wrap_faithPerch_A_B", "T_Emote_FaithPerch_SoftGlow"
-};
 foreach (var file in provider.Files.Values.Where(f => f.Path.EndsWith(".uasset", StringComparison.OrdinalIgnoreCase) && targetNames.Contains(Path.GetFileNameWithoutExtension(f.Path))).OrderBy(f => f.Path))
 {
     timeout.Token.ThrowIfCancellationRequested();
