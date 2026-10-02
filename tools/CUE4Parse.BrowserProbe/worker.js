@@ -586,7 +586,7 @@ try {
         !/^[A-Z0-9_-]{2,16}$/.test(cleanFormat) ||
         typeof encoded !== "string" ||
         encoded.length < 8 ||
-        encoded.length > 17 * 1024 * 1024 ||
+        encoded.length > 34 * 1024 * 1024 ||
         typeof path !== "string" ||
         !path ||
         path.length > 1024
@@ -611,7 +611,7 @@ try {
 
       if (
         raw.byteLength < 4 ||
-        raw.byteLength > 12 * 1024 * 1024
+        raw.byteLength > 24 * 1024 * 1024 + 44
       ) {
         throw new Error(
           "Browser audio byte budget exceeded"
