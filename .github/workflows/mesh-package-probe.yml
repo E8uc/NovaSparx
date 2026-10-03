@@ -7,12 +7,14 @@ on:
       - "tools/NovaSparx.MeshFixture/**"
       - "tools/CUE4Parse.BrowserProbe/**"
       - "tools/NovaSparx.ReferenceIndex/**"
+      - "tools/NovaSparx.MeshRangePlan/**"
       - ".github/workflows/mesh-package-probe.yml"
   pull_request:
     paths:
       - "tools/NovaSparx.MeshFixture/**"
       - "tools/CUE4Parse.BrowserProbe/**"
       - "tools/NovaSparx.ReferenceIndex/**"
+      - "tools/NovaSparx.MeshRangePlan/**"
       - ".github/workflows/mesh-package-probe.yml"
 permissions:
   contents: read
@@ -69,8 +71,47 @@ jobs:
           path: web/package-id-index
           if-no-files-found: error
 
+  large-utoc-plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Generate real large-UTOC Mesh range plan
+        env:
+          NOVASPARX_CACHE_DIR: /tmp/novasparx-mesh-range-plan
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet run \
+            --project tools/NovaSparx.MeshRangePlan/NovaSparx.MeshRangePlan.csproj \
+            --configuration Release \
+            -- mesh-range-plan.json
+          test -s mesh-range-plan.json
+          python - <<'PY'
+          import json
+          p=json.load(open('mesh-range-plan.json'))
+          assert p['schema']=='novasparx.mesh-range-plan.v1'
+          assert p['targetTocBytes'] > 16*1024*1024
+          assert p['targetTocWasTooLarge'] is True
+          assert p['plannedRawBytes'] > 0
+          assert p['plannedRawBytes'] < 64*1024*1024
+          assert p['blocks']
+          assert p['packageSha256']
+          assert p['geometry']['vertexCount'] > 0
+          assert p['geometry']['indexCount'] >= 3
+          print('LARGE_UTOC_MESH_PLAN_PROVEN', p['path'], p['targetToc'], p['targetTocBytes'], p['plannedRawBytes'], len(p['blocks']))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mesh-large-utoc-plan
+          path: mesh-range-plan.json
+          if-no-files-found: error
+
   reference:
-    needs: package-index
+    needs: [package-index, large-utoc-plan]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
@@ -89,6 +130,10 @@ jobs:
         with:
           name: mesh-package-id-index
           path: web/package-id-index
+      - uses: actions/download-artifact@v4
+        with:
+          name: mesh-large-utoc-plan
+          path: .
       - uses: actions/checkout@v4
         if: matrix.source == 'master'
         with:
