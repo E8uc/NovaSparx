@@ -75,6 +75,12 @@ internal static class BrowserTextureRuntime
             throw new PlatformNotSupportedException(
                 "NovaSparx browser asset runtime requires browser-wasm.");
 
+        var requestedObjectName =
+            resolveMesh
+                ? null
+                : RequestedObjectName(
+                    assetPath);
+
         var cleanPath =
             NormalizeAssetPath(
                 assetPath);
@@ -1138,6 +1144,7 @@ internal static class BrowserTextureRuntime
             .ThrowIfCancellationRequested();
 
         var objectName =
+            requestedObjectName ??
             Path.GetFileNameWithoutExtension(
                 canonicalPath);
 
@@ -3173,6 +3180,70 @@ internal static class BrowserTextureRuntime
               "_s" +
               partitionIndex +
               ".ucas";
+    }
+
+    private static string? RequestedObjectName(
+        string path)
+    {
+        path =
+            Normalize(
+                path)
+                .Trim();
+
+        if (
+            path.StartsWith(
+                "Texture2D'",
+                StringComparison.OrdinalIgnoreCase) &&
+            path.EndsWith(
+                "'",
+                StringComparison.Ordinal))
+        {
+            path =
+                path[
+                    10..^1];
+        }
+
+        var slash =
+            path.LastIndexOf(
+                '/');
+
+        var dot =
+            path.LastIndexOf(
+                '.');
+
+        if (
+            dot <= slash ||
+            dot < 0 ||
+            dot + 1 >= path.Length)
+        {
+            return null;
+        }
+
+        var candidate =
+            path[
+                (dot + 1)..]
+                .Trim();
+
+        if (
+            candidate.Equals(
+                "uasset",
+                StringComparison.OrdinalIgnoreCase) ||
+            candidate.Equals(
+                "umap",
+                StringComparison.OrdinalIgnoreCase) ||
+            candidate.Length >
+                256 ||
+            candidate.Contains(
+                '/',
+                StringComparison.Ordinal) ||
+            candidate.Contains(
+                '\\',
+                StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        return candidate;
     }
 
     private static string NormalizeAssetPath(

@@ -718,7 +718,8 @@ export async function proveMesh(page, manifestUrl, chunkBase) {
     'fortnitegame/plugins/gamefeatures/savetheworld/content/environments/sets/stw_spring/meshes/foliage/sm_stw_tree_medium.uasset',
     'fortnitegame/plugins/gamefeatures/stw/stw_horde/content/meshes/sm_stwh_crystalscree01.uasset',
     'fortnitegame/content/athena/apollo/water/meshes/sm_apollo_agency_waterplane_01.uasset',
-    'fortnitegame/plugins/gamefeatures/savetheworld/content/environments/world/backgrounds/locales/temperate/meshes/sm_stw_pirateship_bg.uasset'
+    'fortnitegame/plugins/gamefeatures/savetheworld/content/environments/world/backgrounds/locales/temperate/meshes/sm_stw_pirateship_bg.uasset',
+    'fortnitegame/content/environments/world/backgrounds/locales/temperate/meshes/sm_stw_volcano_bg.uasset'
   ];
 
   const reportedMeshes = [];
