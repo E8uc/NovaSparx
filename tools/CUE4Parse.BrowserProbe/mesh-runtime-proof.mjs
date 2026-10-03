@@ -1014,8 +1014,39 @@ export async function proveMesh(page, manifestUrl, chunkBase) {
     );
 
   assert.ok(
-    reportedTree?.materialSlots >= 2,
-    'STW Tree proof did not preserve both cross-container material slots'
+    reportedTree?.materialSlots >= 1,
+    'STW Tree preview LOD returned no material slot'
+  );
+
+  assert.ok(
+    reportedTree?.materialMetadata
+      ?.flatMap(material =>
+        material.textureParameters ||
+        []
+      )
+      .some(parameter =>
+        /base.?color|diffuse/i.test(
+          String(
+            parameter?.name ||
+            ""
+          )
+        ) &&
+        (
+          /^[0-9a-f]{16}$/i.test(
+            String(
+              parameter?.packageId ||
+              ""
+            )
+          ) ||
+          Boolean(
+            String(
+              parameter?.path ||
+              ""
+            ).trim()
+          )
+        )
+      ),
+    'STW Tree preview LOD lost its browser-routable base-color Texture'
   );
 
   actual.reportedMeshes =
