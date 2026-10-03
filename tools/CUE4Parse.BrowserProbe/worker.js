@@ -313,14 +313,31 @@ function installRangeRelayFetch(relayEndpoint) {
       await relayRange(
         target,
         0,
-        0,
+        maxRangeBytes - 1,
         signal
       );
+
+    if (signal?.aborted) {
+      throw signal.reason ||
+        new DOMException(
+          "The operation was aborted.",
+          "AbortError"
+        );
+    }
 
     const total =
       totalFromContentRange(
         first.contentRange
       );
+
+    if (
+      first.bytes.byteLength !==
+        Math.min(total, maxRangeBytes)
+    ) {
+      throw new Error(
+        "Relay returned an incomplete file segment"
+      );
+    }
 
     const output =
       new Uint8Array(total);
