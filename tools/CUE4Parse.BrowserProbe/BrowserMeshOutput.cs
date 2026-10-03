@@ -37,6 +37,15 @@ internal static partial class BrowserMeshOutput
         VectorParameterMetadata[] VectorParameterValues,
         ScalarParameterMetadata[] ScalarParameterValues);
 
+    private static MaterialMetadata EmptyMaterialMetadata(string exportType = "") =>
+        new(
+            exportType,
+            Array.Empty<TextureParameterMetadata>(),
+            Array.Empty<string>(),
+            Array.Empty<string>(),
+            Array.Empty<VectorParameterMetadata>(),
+            Array.Empty<ScalarParameterMetadata>());
+
     [JSImport("render", "mesh-view")]
     private static partial void Render(string geometry);
 
@@ -105,47 +114,54 @@ internal static partial class BrowserMeshOutput
         if (sections.Any(s => s.materialIndex < 0 || (long)s.firstIndex + (long)s.numTriangles * 3 > indices.Length))
             throw new InvalidDataException("Invalid Mesh sections");
         var materialPaths = mesh.Materials
-            .Select(material => material?.ResolvedObject?.GetPathName() ?? string.Empty)
+            .Select(material =>
+            {
+                token.ThrowIfCancellationRequested();
+                try
+                {
+                    return material?.ResolvedObject?.GetPathName() ?? string.Empty;
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch
+                {
+                    token.ThrowIfCancellationRequested();
+                    return string.Empty;
+                }
+            })
             .ToArray();
         if (materialPaths.Length != mesh.Materials.Length || materialPaths.Any(value => value.Length > 1024))
             throw new InvalidDataException("Invalid Mesh material paths");
 
         var materialMetadata = mesh.Materials
-            .Select((material, slotIndex) =>
+            .Select(material =>
             {
                 token.ThrowIfCancellationRequested();
 
                 if (material is null)
-                    throw new InvalidDataException($"Mesh material slot {slotIndex} is null.");
+                    return EmptyMaterialMetadata();
 
-                UMaterialInterface loadedMaterial;
+                UMaterialInterface? loadedMaterial;
                 try
                 {
-                    loadedMaterial = material.Load<UMaterialInterface>()
-                        ?? throw new InvalidDataException(
-                            $"Mesh material slot {slotIndex} loaded no UMaterialInterface export.");
+                    loadedMaterial = material.Load<UMaterialInterface>();
                 }
-                catch (Exception error)
+                catch (OperationCanceledException)
                 {
-                    static string Describe(Exception value)
-                    {
-                        var parts = new List<string>();
-                        Exception? current = value;
-                        var depth = 0;
-
-                        while (current is not null && depth++ < 8)
-                        {
-                            parts.Add($"{current.GetType().Name}: {current.Message}");
-                            current = current.InnerException;
-                        }
-
-                        return string.Join(" -> ", parts);
-                    }
-
-                    throw new InvalidDataException(
-                        $"Mesh material slot {slotIndex} load failed: {Describe(error)}",
-                        error);
+                    throw;
                 }
+                catch
+                {
+                    token.ThrowIfCancellationRequested();
+                    // Keep this slot's ordinal when its material lives in an
+                    // unavailable IoStore container; geometry can still render.
+                    return EmptyMaterialMetadata();
+                }
+
+                if (loadedMaterial is null)
+                    return EmptyMaterialMetadata();
 
                 // FModel accepts any UMaterialInterface here and asks CUE4Parse
                 // for the effective material. Restricting browser previews to
@@ -159,15 +175,25 @@ internal static partial class BrowserMeshOutput
                         effectiveParameters,
                         EMaterialDepth.AllLayers);
                 }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
                 catch when (
                     loadedMaterial is
                         UMaterialInstanceConstant)
                 {
+                    token.ThrowIfCancellationRequested();
                     // Some Fortnite material instances reference a parent in a
                     // third IoStore container. The direct overrides remain
                     // valid and are enough for the browser base-color preview,
                     // so do not discard the whole Mesh when inherited params
                     // are temporarily unavailable.
+                }
+                catch
+                {
+                    token.ThrowIfCancellationRequested();
+                    return EmptyMaterialMetadata(loadedMaterial.ExportType);
                 }
 
                 TextureParameterMetadata DescribeTexture(

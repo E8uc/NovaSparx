@@ -61,6 +61,34 @@ jobs:
           fi
           dotnet publish tools/CUE4Parse.BrowserProbe/CUE4Parse.BrowserProbe.csproj --configuration Release "${args[@]}"
 
+      - name: Package release browser runtime
+        if: matrix.source == 'release'
+        shell: bash
+        env:
+          RUNTIME_SOURCE_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          output_root="tools/CUE4Parse.BrowserProbe/bin/Release/net10.0"
+          dotnet_js="$(find "$output_root" -type f -path '*/_framework/dotnet.js' -print -quit)"
+          test -n "$dotnet_js"
+          bundle="$(dirname "$(dirname "$dotnet_js")")"
+          cp tools/CUE4Parse.BrowserProbe/worker.js tools/CUE4Parse.BrowserProbe/main.js "$bundle/"
+          python3 - "$bundle/runtime-source.json" <<'PY'
+          import json
+          import os
+          import sys
+          with open(sys.argv[1], "w", encoding="utf-8") as handle:
+              json.dump({"sourceRevision": os.environ["RUNTIME_SOURCE_REVISION"]}, handle)
+          PY
+          tar -czf novasparx-browser-runtime.tar.gz -C "$bundle" .
+
+      - name: Preserve compiled release browser runtime
+        if: matrix.source == 'release'
+        uses: actions/upload-artifact@v4
+        with:
+          name: novasparx-browser-runtime-release
+          path: novasparx-browser-runtime.tar.gz
+          if-no-files-found: error
 
       - uses: actions/setup-node@v4
         with:
