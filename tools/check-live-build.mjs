@@ -5,11 +5,16 @@ export function compareBuilds(records,current) {
   if(!Array.isArray(records)||!current?.manifestSources||!current.fortniteBuild)throw new Error('Complete current release identity is required');
   const selected={};
   for(const [family,app] of [['live','Fortnite'],['studio','Fortnite_Studio']]) {
-    const row=records.filter(x=>x.appName===app&&x.labelName==='Live-Windows'&&!x.isBugBuild)
+    const candidates=records.filter(x=>x.appName===app&&x.labelName==='Live-Windows'&&!x.isBugBuild)
       .filter(x=>/^\+\+Fortnite\+Release-\d+\.\d+-CL-\d+-Windows$/.test(x.fullBuild||''))
-      .sort((a,b)=>Number(b.fullBuild.match(/-CL-(\d+)/)[1])-Number(a.fullBuild.match(/-CL-(\d+)/)[1]))[0];
+      .sort((a,b)=>Number(b.fullBuild.match(/-CL-(\d+)/)[1])-Number(a.fullBuild.match(/-CL-(\d+)/)[1]));
+    const row=candidates[0];
     if(!row)throw new Error('Current '+family+' Windows build is unavailable');
     const url=new URL(row.downloadUrl);
+    const latestCl=Number(row.fullBuild.match(/-CL-(\d+)/)[1]);
+    if(candidates.some(x=>Number(x.fullBuild.match(/-CL-(\d+)/)[1])===latestCl&&
+      (['id','fullBuild','hash','size'].some(key=>x[key]!==row[key])||new URL(x.downloadUrl).href!==url.href)))
+      throw new Error('Conflicting '+family+' manifest identity at latest CL');
     if(url.protocol!=='https:'||!hosts.has(url.hostname)||url.username||url.password||!url.pathname.endsWith('.manifest')||
       !/^[a-f0-9]{40}$/i.test(row.hash||'')||!Number.isSafeInteger(row.size)||row.size<32||row.size>64*1024*1024||!row.id)
       throw new Error('Invalid '+family+' manifest identity');

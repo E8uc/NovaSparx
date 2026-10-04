@@ -14,3 +14,6 @@ assert.throws(()=>compareBuilds([newer[0],rows[1]],current),/not coherent/);
 assert.throws(()=>compareBuilds(rows.map(x=>({...x,downloadUrl:'https://unapproved.test/x.manifest'})),current),/Invalid/);
 assert.equal(compareBuilds([...rows,...newer.map(x=>({...x,isBugBuild:true}))],current).changed,false,'Bug builds cannot activate a refresh');
 console.log('Build preflight: unchanged/changed identities, mismatch, unavailable and invalid upstream metadata passed.');
+const conflicting=rows.map(x=>({...x,hash:'b'.repeat(40)}));
+assert.throws(()=>compareBuilds([...rows,...conflicting],current),/conflicting.*identity/i,'Same build with two unproven manifest identities must fail closed');
+assert.throws(()=>compareBuilds([...conflicting,...rows],current),/conflicting.*identity/i,'Metadata order cannot select a different manifest');
