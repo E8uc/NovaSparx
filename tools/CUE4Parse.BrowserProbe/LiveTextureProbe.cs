@@ -286,6 +286,8 @@ internal static class LiveTextureProbe
         {
             if (targetKey is null)
             {
+                Console.WriteLine(
+                    $"LIVE_TEXTURE_EXTERNAL_UNAVAILABLE|PUBLIC_AES_KEY_UNAVAILABLE|{targetReader.EncryptionKeyGuid}");
                 throw new InvalidDataException(
                     $"No public AES key matched target GUID {targetReader.EncryptionKeyGuid}.");
             }
