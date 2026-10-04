@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { chromium, webkit } from 'playwright';
+import { createTextureProofRunner } from './texture-proof-results.mjs';
 
 const LIVE_MANIFEST_ENDPOINT = 'https://export-service-new.dillyapis.com/v1/manifests';
 const LIVE_CHUNK_BASE = new URL('https://egdownload.fastly-edge.com/Builds/Fortnite/CloudDir/');
@@ -343,6 +344,7 @@ try {
   assert.ok(logs.some(line => line.includes('CUE4PARSE_BROWSER_WASM_OK')), 'Managed browser entrypoint did not execute');
   assert.ok(result.wasmResources.length > 0, 'No WASM fetched by browser');
   assert.equal(result.assetParsingProven, false, 'A runtime smoke test cannot prove real asset parsing');
+  const textureProofs = createTextureProofRunner(result, console.log, () => logs);
   assert.equal(logs.filter(line => line.includes('CUE4PARSE_STAGE|real-toc-ctr-index|supported|')).length, 2, 'Both real encrypted indexes must pass');
   assert.equal(logs.filter(line => line.includes('CUE4PARSE_STAGE|real-ucas-block|supported|')).length, 2, 'Both real UCAS blocks must pass');
   result.realContainerBytesProven = true;
@@ -505,6 +507,7 @@ try {
   }
 
   if (process.env.REQUIRE_LIVE_TEXTURE === '1') {
+    await textureProofs.run('liveTexture', async () => {
     assert.ok(
       Array.isArray(result.textureFixtures) && result.textureFixtures.length === 3,
       'Live Texture proof requires the established three desktop/browser references'
@@ -657,9 +660,11 @@ try {
         network: result.liveTextureNetwork
       })
     );
+    });
   }
 
   if (process.env.REQUIRE_RELAY_TEXTURE === '1') {
+    await textureProofs.run('relayTexture', async () => {
     assert.ok(
       Array.isArray(result.textureFixtures) && result.textureFixtures.length === 3,
       'Relay Texture proof requires the established three references'
@@ -823,9 +828,11 @@ try {
         network: relayNetwork
       })
     );
+    });
   }
 
   if (process.env.REQUIRE_GENERIC_TEXTURE === '1') {
+    await textureProofs.run('genericTexture', async () => {
     const fixturePath =
       path.resolve(
         'tools/CUE4Parse.BrowserProbe/texture-fixture.json'
@@ -1301,6 +1308,7 @@ try {
           genericRelayNetwork
       })
     );
+    });
   }
 
   if (process.env.REQUIRE_PUBLIC_SOURCE_CORS === '1') {
@@ -1552,6 +1560,7 @@ try {
   );
   result.ctrPreCancellationProven = true;
   console.log('AES_CTR_CANCELLATION_PROVEN_AT_BROWSER_BOUNDARY');
+  textureProofs.assertPassed();
   }
 } finally {
   fs.writeFileSync('browser-runtime-proof.json', JSON.stringify({result, logs, wasmBytes}, null, 2));

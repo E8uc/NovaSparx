@@ -3,23 +3,15 @@ using System.Text.Json;
 namespace NovaSparx.Backend;
 
 /// <summary>
-/// One execution path for both direct HTTP requests and NovaLink requests.
+/// Metadata-only execution path for direct HTTP and NovaLink requests.
+/// Asset parsing enters BrowserTextureRuntime through the browser worker.js.
 /// </summary>
 public sealed class NovaRequestDispatcher
 {
     private readonly LiveProviderService _provider;
     private readonly MeshResolverService _meshes;
-    private readonly AssetInspectorService _inspector;
     private readonly TextureService _textures;
-    private readonly PreviewResolverService _previews;
-    private readonly ClientMeshPackageService _clientMeshes;
     private readonly ILogger<NovaRequestDispatcher> _log;
-
-    // The backend intentionally performs only one memory-heavy CUE4Parse
-    // operation at a time. NovaLink is sequential already, but direct HTTP
-    // requests can otherwise overlap and exhaust small container memory.
-    private readonly SemaphoreSlim _heavyGate =
-        new(1, 1);
 
     private static readonly JsonSerializerOptions JsonOptions =
         new(JsonSerializerDefaults.Web)
@@ -31,22 +23,16 @@ public sealed class NovaRequestDispatcher
     public NovaRequestDispatcher(
         LiveProviderService provider,
         MeshResolverService meshes,
-        AssetInspectorService inspector,
         TextureService textures,
-        PreviewResolverService previews,
-        ClientMeshPackageService clientMeshes,
         ILogger<NovaRequestDispatcher> log)
     {
         _provider = provider;
         _meshes = meshes;
-        _inspector = inspector;
         _textures = textures;
-        _previews = previews;
-        _clientMeshes = clientMeshes;
         _log = log;
     }
 
-    public async Task<DispatchResponse> DispatchAsync(
+    public Task<DispatchResponse> DispatchAsync(
         string method,
         string path,
         IReadOnlyDictionary<string, string>? query,
@@ -67,18 +53,18 @@ public sealed class NovaRequestDispatcher
             "/v1/preview" or "/v1/client-mesh" or "/v1/inspect" or
             "/v1/references" or "/v1/texture")
         {
-            return Json(410, new
+            return Task.FromResult(Json(410, new
             {
                 state = "unavailable",
                 code = "CLIENT_PROCESSING_REQUIRED",
                 error = "Asset parsing and decoding are unavailable on the metadata-only service. A verified browser pipeline is required.",
                 serverHeavyProcessing = false
-            });
+            }));
         }
 
         try
         {
-            return (method, path) switch
+            return Task.FromResult((method, path) switch
             {
                 ("GET", "/health") =>
                     Json(
@@ -92,68 +78,6 @@ public sealed class NovaRequestDispatcher
                         BuildHealth(
                             includeDetails: true)),
 
-                ("POST", "/v1/warmup") =>
-                    await RunHeavyAsync(
-                        token =>
-                            WarmupAsync(
-                                token),
-                        cancellationToken),
-
-                ("POST", "/v1/refresh") =>
-                    await RunHeavyAsync(
-                        token =>
-                            RefreshAsync(
-                                token),
-                        cancellationToken),
-
-                ("GET", "/v1/resolve") =>
-                    await RunHeavyAsync(
-                        token =>
-                            ResolveAsync(
-                                GetAssetPath(query),
-                                token),
-                        cancellationToken),
-
-                ("GET", "/v1/preview") =>
-                    await RunHeavyAsync(
-                        token =>
-                            PreviewAsync(
-                                GetAssetPath(query),
-                                token),
-                        cancellationToken),
-
-                ("GET", "/v1/client-mesh") =>
-                    await RunHeavyAsync(
-                        token =>
-                            ClientMeshAsync(
-                                GetAssetPath(query),
-                                token),
-                        cancellationToken),
-
-                ("GET", "/v1/inspect") =>
-                    await RunHeavyAsync(
-                        token =>
-                            InspectAsync(
-                                GetAssetPath(query),
-                                token),
-                        cancellationToken),
-
-                ("GET", "/v1/references") =>
-                    await RunHeavyAsync(
-                        token =>
-                            ReferencesAsync(
-                                GetAssetPath(query),
-                                token),
-                        cancellationToken),
-
-                ("GET", "/v1/texture") =>
-                    await RunHeavyAsync(
-                        token =>
-                            TextureAsync(
-                                GetAssetPath(query),
-                                token),
-                        cancellationToken),
-
                 _ =>
                     Json(
                         404,
@@ -165,17 +89,17 @@ public sealed class NovaRequestDispatcher
                             method,
                             path
                         })
-            };
+            });
         }
         catch (ArgumentException ex)
         {
-            return Json(
+            return Task.FromResult(Json(
                 400,
                 new
                 {
                     state = "invalid",
                     error = ex.Message
-                });
+                }));
         }
         catch (OperationCanceledException)
             when (
@@ -189,14 +113,14 @@ public sealed class NovaRequestDispatcher
         }
         catch (OperationCanceledException)
         {
-            return Json(
+            return Task.FromResult(Json(
                 504,
                 new
                 {
                     state = "error",
                     error =
                         "NovaSparx operation timed out."
-                });
+                }));
         }
         catch (Exception ex)
         {
@@ -206,14 +130,14 @@ public sealed class NovaRequestDispatcher
                 method,
                 path);
 
-            return Json(
+            return Task.FromResult(Json(
                 500,
                 new
                 {
                     state = "error",
                     error =
                         "NovaSparx internal error."
-                });
+                }));
         }
     }
 
@@ -288,283 +212,6 @@ public sealed class NovaRequestDispatcher
         };
     }
 
-    private async Task<DispatchResponse> WarmupAsync(
-        CancellationToken cancellationToken)
-    {
-        using var timeout =
-            CreateTimeout(
-                cancellationToken,
-                TimeSpan.FromMinutes(3));
-
-        await _provider.EnsureReadyAsync(
-            timeout.Token);
-
-        return Json(
-            200,
-            BuildHealth(
-                includeDetails: true));
-    }
-
-    private async Task<DispatchResponse> RefreshAsync(
-        CancellationToken cancellationToken)
-    {
-        using var timeout =
-            CreateTimeout(
-                cancellationToken,
-                TimeSpan.FromMinutes(3));
-
-        _textures.ClearCache();
-        _meshes.ClearCache();
-
-        await _provider.RefreshAsync(
-            timeout.Token);
-
-        return Json(
-            200,
-            BuildHealth(
-                includeDetails: true));
-    }
-
-    private async Task<DispatchResponse> ResolveAsync(
-        string rawPath,
-        CancellationToken cancellationToken)
-    {
-        using var timeout =
-            CreateTimeout(
-                cancellationToken,
-                TimeSpan.FromMinutes(2));
-
-        var resolved =
-            await _meshes.ResolveAsync(
-                rawPath,
-                timeout.Token);
-
-        if (resolved is null)
-        {
-            return Json(
-                404,
-                new
-                {
-                    state = "missing",
-                    error =
-                        "NovaSparx could not resolve this path as a renderable StaticMesh or SkeletalMesh.",
-                    path =
-                        AssetPathResolver.Canonicalize(
-                            rawPath)
-                });
-        }
-
-        return Json(
-            200,
-            resolved);
-    }
-
-    private async Task<DispatchResponse> ClientMeshAsync(
-        string rawPath,
-        CancellationToken cancellationToken)
-    {
-        using var timeout =
-            CreateTimeout(
-                cancellationToken,
-                TimeSpan.FromMinutes(2));
-
-        var package =
-            await _clientMeshes.BuildAsync(
-                rawPath,
-                timeout.Token);
-
-        if (package is null)
-        {
-            return Json(
-                404,
-                new
-                {
-                    state = "missing",
-                    error =
-                        "NovaSparx could not resolve this path as a browser-renderable StaticMesh or SkeletalMesh.",
-                    path =
-                        AssetPathResolver.Canonicalize(
-                            rawPath)
-                });
-        }
-
-        return new DispatchResponse(
-            Status:
-                200,
-            ContentType:
-                ClientMeshPackageService.ContentType,
-            Body:
-                package.Bytes);
-    }
-
-    private async Task<DispatchResponse> InspectAsync(
-        string rawPath,
-        CancellationToken cancellationToken)
-    {
-        using var timeout =
-            CreateTimeout(
-                cancellationToken,
-                TimeSpan.FromSeconds(90));
-
-        var inspection =
-            await _inspector.InspectAsync(
-                rawPath,
-                timeout.Token);
-
-        if (inspection is null)
-        {
-            return Json(
-                404,
-                new
-                {
-                    state = "missing",
-                    error =
-                        "NovaSparx could not load this asset.",
-                    path =
-                        AssetPathResolver.Canonicalize(
-                            rawPath)
-                });
-        }
-
-        return Json(
-            200,
-            inspection);
-    }
-
-    private async Task<DispatchResponse> PreviewAsync(
-        string rawPath,
-        CancellationToken cancellationToken)
-    {
-        using var timeout =
-            CreateTimeout(
-                cancellationToken,
-                TimeSpan.FromMinutes(2));
-
-        var preview =
-            await _previews.ResolveAsync(
-                rawPath,
-                timeout.Token);
-
-        return Json(
-            200,
-            preview);
-    }
-
-    private async Task<DispatchResponse> ReferencesAsync(
-        string rawPath,
-        CancellationToken cancellationToken)
-    {
-        using var timeout =
-            CreateTimeout(
-                cancellationToken,
-                TimeSpan.FromSeconds(90));
-
-        var inspection =
-            await _inspector.InspectAsync(
-                rawPath,
-                timeout.Token);
-
-        if (inspection is null)
-        {
-            return Json(
-                404,
-                new
-                {
-                    state = "missing",
-                    error =
-                        "NovaSparx could not load this asset.",
-                    path =
-                        AssetPathResolver.Canonicalize(
-                            rawPath)
-                });
-        }
-
-        return Json(
-            200,
-            new
-            {
-                state = "ready",
-                path =
-                    inspection.Path,
-                resolvedPath =
-                    inspection.ResolvedPath,
-                assetType =
-                    inspection.AssetType,
-                references =
-                    inspection.References,
-                count =
-                    inspection.References.Length
-            });
-    }
-
-    private async Task<DispatchResponse> TextureAsync(
-        string rawPath,
-        CancellationToken cancellationToken)
-    {
-        using var timeout =
-            CreateTimeout(
-                cancellationToken,
-                TimeSpan.FromSeconds(90));
-
-        var texture =
-            await _textures.DecodePngAsync(
-                rawPath,
-                timeout.Token);
-
-        if (texture is null)
-        {
-            return Json(
-                404,
-                new
-                {
-                    state = "missing",
-                    error =
-                        "NovaSparx could not resolve this path as a decodable texture.",
-                    path =
-                        AssetPathResolver.Canonicalize(
-                            rawPath)
-                });
-        }
-
-        return new DispatchResponse(
-            Status:
-                200,
-            ContentType:
-                texture.ContentType,
-            Body:
-                texture.Bytes);
-    }
-
-    private static string GetAssetPath(
-        IReadOnlyDictionary<string, string>? query)
-    {
-        if (query is null ||
-            !query.TryGetValue(
-                "path",
-                out var rawPath))
-        {
-            throw new ArgumentException(
-                "Asset path is required.");
-        }
-
-        rawPath =
-            rawPath.Trim();
-
-        if (rawPath.Length == 0)
-        {
-            throw new ArgumentException(
-                "Asset path is required.");
-        }
-
-        if (rawPath.Length > 2400)
-        {
-            throw new ArgumentException(
-                "Asset path is too long.");
-        }
-
-        return rawPath;
-    }
-
     private static string NormalizeRoute(
         string value)
     {
@@ -597,57 +244,6 @@ public sealed class NovaRequestDispatcher
             value = value.TrimEnd('/');
 
         return value;
-    }
-
-    private async Task<DispatchResponse>
-        RunHeavyAsync(
-            Func<CancellationToken, Task<DispatchResponse>> operation,
-            CancellationToken cancellationToken)
-    {
-        cancellationToken
-            .ThrowIfCancellationRequested();
-
-        if (
-            !await _heavyGate.WaitAsync(
-                0,
-                cancellationToken))
-        {
-            return Json(
-                503,
-                new
-                {
-                    state = "busy",
-                    error =
-                        "NovaSparx is busy with another asset request. Retry shortly."
-                });
-        }
-
-        try
-        {
-            cancellationToken
-                .ThrowIfCancellationRequested();
-
-            return await operation(
-                cancellationToken);
-        }
-        finally
-        {
-            _heavyGate.Release();
-        }
-    }
-
-    private static CancellationTokenSource CreateTimeout(
-        CancellationToken cancellationToken,
-        TimeSpan timeout)
-    {
-        var source =
-            CancellationTokenSource
-                .CreateLinkedTokenSource(
-                    cancellationToken);
-
-        source.CancelAfter(timeout);
-
-        return source;
     }
 
     private static DispatchResponse Json(
