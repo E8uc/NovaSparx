@@ -248,10 +248,22 @@ var packageLocations =
         string>(
             StringComparer.Ordinal);
 
+var packageLocationScores =
+    new Dictionary<
+        string,
+        int>(
+            StringComparer.Ordinal);
+
 var packageIdLocations =
     new SortedDictionary<
         string,
         string>(
+            StringComparer.Ordinal);
+
+var packageIdLocationScores =
+    new Dictionary<
+        string,
+        int>(
             StringComparer.Ordinal);
 
 var locationContainers =
@@ -465,17 +477,33 @@ foreach (
             continue;
         }
 
-        // Readers are sorted by CUE4Parse read order, so keep the first
-        // transport-compatible package exactly as provider lookup would.
-        if (!packageLocations.ContainsKey(
-                path))
+        // A current Fortnite package can exist in more than one
+        // BuildPatch-compatible IoStore reader. Prefer the candidate that
+        // actually carries the richest payload for that package (especially
+        // BulkData used by high texture mips and SoundWave media). Preserve
+        // CUE4Parse read order only as the tie-break because browser routing
+        // must not select a package-only duplicate that silently loses bulk
+        // payloads.
+        var locationScore =
+            BrowserPayloadScore(
+                reader,
+                entry);
+
+        if (
+            !packageLocationScores
+                .TryGetValue(
+                    path,
+                    out var existingLocationScore) ||
+            locationScore >
+                existingLocationScore)
         {
             packageLocations[
                 path] =
                 tocPath;
 
-            locationContainers.Add(
-                tocPath);
+            packageLocationScores[
+                path] =
+                locationScore;
         }
 
         if (
@@ -491,17 +519,29 @@ foreach (
                 .ToString(
                     "x16");
 
-        if (!packageIdLocations.ContainsKey(
-                packageId))
+        if (
+            !packageIdLocationScores
+                .TryGetValue(
+                    packageId,
+                    out var existingPackageScore) ||
+            locationScore >
+                existingPackageScore)
         {
             packageIdLocations[
                 packageId] =
                 canonicalPath +
                 "\t" +
                 tocPath;
+
+            packageIdLocationScores[
+                packageId] =
+                locationScore;
         }
     }
 }
+
+locationContainers.UnionWith(
+    packageLocations.Values);
 
 if (
     packageLocations.Values.Any(
@@ -573,6 +613,60 @@ Console.WriteLine(
 
 Console.WriteLine(
     $"Browser-routable Fortnite_Studio-only containers: {studioLocationContainers.Count} of {studioBrowserReaders.Length}.");
+
+static int BrowserPayloadScore(
+    IoStoreReader reader,
+    FIoStoreEntry entry)
+{
+    var packageId =
+        entry.ChunkId
+            .ChunkId;
+
+    var score =
+        entry.IsOptionalPackage
+            ? 0
+            : 10_000;
+
+    foreach (
+        ref readonly var chunk in
+        reader.TocResource.ChunkIds
+            .AsSpan())
+    {
+        if (
+            chunk.ChunkId !=
+            packageId)
+        {
+            continue;
+        }
+
+        score +=
+            (EIoChunkType5)
+            chunk.ChunkType
+            switch
+            {
+                EIoChunkType5
+                    .ExportBundleData =>
+                        10,
+
+                EIoChunkType5
+                    .BulkData =>
+                        1_000,
+
+                EIoChunkType5
+                    .OptionalBulkData =>
+                        800,
+
+                EIoChunkType5
+                    .MemoryMappedBulkData =>
+                        600,
+
+                _ =>
+                    1
+            };
+    }
+
+    return score;
+}
 
 static byte LocationShard(
     string value)
