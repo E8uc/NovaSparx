@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices.JavaScript;
 using System.Text.Json;
+using CUE4Parse.UE4.Assets.Exports.SkeletalMesh;
 using CUE4Parse.UE4.Assets.Exports.StaticMesh;
 using CUE4Parse.UE4.Assets.Exports.Material;
 using CUE4Parse.UE4.Objects.UObject;
@@ -48,6 +49,16 @@ internal static partial class BrowserMeshOutput
 
     [JSImport("render", "mesh-view")]
     private static partial void Render(string geometry);
+
+    private sealed record Section(int materialIndex, int firstIndex, int numTriangles);
+
+    private sealed record Geometry(
+        int LodIndex,
+        int LodCount,
+        float[] Positions,
+        uint[] Indices,
+        float[] Uv0,
+        Section[] Sections);
 
     public static void Emit(
         UStaticMesh mesh,
@@ -110,10 +121,74 @@ internal static partial class BrowserMeshOutput
         var uv0 = lod.VertexBuffer!.UV.SelectMany(v => v.UV.Length > 0 ? new[] { v.UV[0].U, v.UV[0].V } : new[] { 0f, 0f }).ToArray();
         if (uv0.Length != vertices.Length * 2 || positions.Any(v => !float.IsFinite(v)) || uv0.Any(v => !float.IsFinite(v)))
             throw new InvalidDataException("Invalid Mesh coordinates");
-        var sections = lod.Sections.Select(s => new { materialIndex = s.MaterialIndex, firstIndex = s.FirstIndex, numTriangles = s.NumTriangles }).ToArray();
+        var sections = lod.Sections.Select(s => new Section(s.MaterialIndex, (int)s.FirstIndex, (int)s.NumTriangles)).ToArray();
+        EmitCore(
+            new Geometry(lodIndex, lods.Length, positions, indices.Select(i => (uint)i).ToArray(), uv0, sections),
+            mesh.Materials,
+            path, token, resolveReferencePath, resolveReferencePackageId);
+    }
+
+    // Skins and characters are emitted in their bind pose: no bones or animation.
+    public static void Emit(
+        USkeletalMesh mesh,
+        string path,
+        CancellationToken token,
+        Func<FPackageIndex, string?>? resolveReferencePath = null,
+        Func<FPackageIndex, string?>? resolveReferencePackageId = null)
+    {
+        var lods = mesh.LODModels ?? throw new InvalidDataException("Mesh has no render data");
+
+        var selected = lods
+            .Select((lod, index) => (Lod: lod, Index: index))
+            .FirstOrDefault(candidate =>
+                !candidate.Lod.SkipLod &&
+                candidate.Lod.NumVertices > 0 &&
+                candidate.Lod.NumVertices <= MaxPreviewVertices &&
+                candidate.Lod.Indices!.Buffer.Length <= MaxPreviewIndices);
+
+        if (selected.Lod is null)
+            throw new InvalidDataException("Mesh has no browser-preview LOD within budget.");
+
+        var buffer = selected.Lod.VertexBufferGPUSkin;
+        FSkelMeshVertexBase[] vertices =
+            buffer.VertsHalf.Length > 0 ? buffer.VertsHalf :
+            buffer.VertsFloat.Length > 0 ? buffer.VertsFloat :
+            throw new InvalidDataException("SkeletalMesh vertex format is not supported.");
+
+        var indices = selected.Lod.Indices!.Buffer.Select(i => (uint)i).ToArray();
+        if (indices.Length < 3 || indices.Length % 3 != 0 || indices.Any(i => i >= vertices.Length))
+            throw new InvalidDataException("Invalid Mesh indices");
+
+        var positions = vertices.SelectMany(v => new[] { (float)v.Pos.X, (float)v.Pos.Y, (float)v.Pos.Z }).ToArray();
+        var uv0 = vertices.SelectMany(v => v.UVs.Length > 0 ? new[] { v.UVs[0].U, v.UVs[0].V } : new[] { 0f, 0f }).ToArray();
+        if (positions.Any(v => !float.IsFinite(v)) || uv0.Any(v => !float.IsFinite(v)))
+            throw new InvalidDataException("Invalid Mesh coordinates");
+
+        var sections = selected.Lod.Sections
+            .Where(s => !s.bDisabled && s.NumTriangles > 0)
+            .Select(s => new Section(s.MaterialIndex, s.BaseIndex, s.NumTriangles))
+            .ToArray();
+
+        EmitCore(
+            new Geometry(selected.Index, lods.Length, positions, indices, uv0, sections),
+            mesh.Materials,
+            path, token, resolveReferencePath, resolveReferencePackageId);
+    }
+
+    private static void EmitCore(
+        Geometry geometry,
+        FPackageIndex?[] materials,
+        string path,
+        CancellationToken token,
+        Func<FPackageIndex, string?>? resolveReferencePath = null,
+        Func<FPackageIndex, string?>? resolveReferencePackageId = null)
+    {
+        var (lodIndex, _, positions, indices, uv0, sections) = geometry;
+        var vertexCount = positions.Length / 3;
         if (sections.Any(s => s.materialIndex < 0 || (long)s.firstIndex + (long)s.numTriangles * 3 > indices.Length))
             throw new InvalidDataException("Invalid Mesh sections");
-        var materialPaths = mesh.Materials
+
+        var materialPaths = materials
             .Select(material =>
             {
                 token.ThrowIfCancellationRequested();
@@ -132,10 +207,10 @@ internal static partial class BrowserMeshOutput
                 }
             })
             .ToArray();
-        if (materialPaths.Length != mesh.Materials.Length || materialPaths.Any(value => value.Length > 1024))
+        if (materialPaths.Length != materials.Length || materialPaths.Any(value => value.Length > 1024))
             throw new InvalidDataException("Invalid Mesh material paths");
 
-        var materialMetadata = mesh.Materials
+        var materialMetadata = materials
             .Select(material =>
             {
                 token.ThrowIfCancellationRequested();
@@ -390,7 +465,7 @@ internal static partial class BrowserMeshOutput
             })
             .ToArray();
 
-        if (materialMetadata.Length != mesh.Materials.Length)
+        if (materialMetadata.Length != materials.Length)
             throw new InvalidDataException("Mesh material metadata count does not match material slots.");
 
         token.ThrowIfCancellationRequested();
@@ -401,9 +476,9 @@ internal static partial class BrowserMeshOutput
             writer.WriteStartObject();
             writer.WriteString("path", path);
             writer.WriteNumber("lodIndex", lodIndex);
-            writer.WriteNumber("lodCount", lods.Length);
+            writer.WriteNumber("lodCount", geometry.LodCount);
             writer.WriteBoolean("lodFallback", lodIndex > 0);
-            writer.WriteNumber("materialSlotCount", mesh.Materials.Length);
+            writer.WriteNumber("materialSlotCount", materials.Length);
             writer.WriteStartArray("materialPaths");
             foreach (var value in materialPaths) writer.WriteStringValue(value);
             writer.WriteEndArray();
@@ -486,6 +561,6 @@ internal static partial class BrowserMeshOutput
         if (output.Length > 24 * 1024 * 1024) throw new InvalidDataException("Mesh JSON budget exceeded");
         token.ThrowIfCancellationRequested();
         Render(System.Text.Encoding.UTF8.GetString(output.GetBuffer(), 0, checked((int)output.Length)));
-        Console.WriteLine($"RUNTIME_MESH_BROWSER_OK|{path}|lod={lodIndex}|{vertices.Length}|{indices.Length}");
+        Console.WriteLine($"RUNTIME_MESH_BROWSER_OK|{path}|lod={lodIndex}|{vertexCount}|{indices.Length}");
     }
 }

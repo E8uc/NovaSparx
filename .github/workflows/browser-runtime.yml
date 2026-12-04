@@ -1,0 +1,37 @@
+name: Build browser runtime
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - run: dotnet workload install wasm-tools
+      - run: bash tools/CUE4Parse.BrowserProbe/native/rada/fetch-sdk.sh
+      - run: dotnet publish tools/CUE4Parse.BrowserProbe/CUE4Parse.BrowserProbe.csproj --configuration Release
+      - name: Package
+        run: |
+          set -euo pipefail
+          out=tools/CUE4Parse.BrowserProbe/bin/Release/net10.0
+          dotnet_js="$(find "$out" -type f -path '*/_framework/dotnet.js' -print -quit)"
+          test -n "$dotnet_js"
+          bundle="$(dirname "$(dirname "$dotnet_js")")"
+          cp tools/CUE4Parse.BrowserProbe/{worker.js,main.js} "$bundle/"
+          printf '{"schema":"novasparx.browser-runtime-source.v1","sourceRevision":"%s","repository":"E8uc/NovaSparx","referenceFixturesEmbedded":false}\n' "$GITHUB_SHA" > "$bundle/runtime-source.json"
+          name="novasparx-browser-runtime-${GITHUB_SHA:0:12}.tar.gz"
+          tar -czf "$name" -C "$bundle" .
+          sha256sum "$name" | tee "$name.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: browser-runtime
+          path: novasparx-browser-runtime-*
+          if-no-files-found: error

@@ -5,6 +5,7 @@ using CUE4Parse.Encryption.Aes;
 using CUE4Parse.FileProvider;
 using CUE4Parse.UE4.Assets;
 using CUE4Parse.UE4.Assets.Exports.Texture;
+using CUE4Parse.UE4.Assets.Exports.SkeletalMesh;
 using CUE4Parse.UE4.Assets.Exports.StaticMesh;
 using CUE4Parse.UE4.Assets.Exports.Sound;
 using CUE4Parse.UE4.Assets.Exports.Material;
@@ -39,6 +40,7 @@ internal static class BrowserTextureRuntime
         DynamicallyAccessedMemberTypes.PublicParameterlessConstructor,
         typeof(UTexture2D))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(UStaticMesh))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(USkeletalMesh))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(USoundWave))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(UMaterial))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(UMaterialInstanceConstant))]
@@ -1102,6 +1104,10 @@ internal static class BrowserTextureRuntime
                 typeof(UStaticMesh));
 
             ObjectTypeRegistry.RegisterClass(
+                "SkeletalMesh",
+                typeof(USkeletalMesh));
+
+            ObjectTypeRegistry.RegisterClass(
                 "MaterialInstanceConstant",
                 typeof(UMaterialInstanceConstant));
 
@@ -1183,10 +1189,14 @@ internal static class BrowserTextureRuntime
         if (resolveMesh)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (rootObject is not UStaticMesh mesh)
-                throw new InvalidDataException($"Expected StaticMesh, received {rootObject.ExportType}");
+            var meshMaterials = rootObject switch
+            {
+                UStaticMesh staticMesh => staticMesh.Materials,
+                USkeletalMesh skeletalMesh => skeletalMesh.Materials,
+                _ => throw new InvalidDataException($"Expected a mesh, received {rootObject.ExportType}")
+            };
 
-            if (mesh.Owner is not IoPackage meshPackage)
+            if (rootObject.Owner is not IoPackage meshPackage)
                 throw new InvalidDataException("StaticMesh owner is not an IoStore package.");
 
             var containerHeader =
@@ -1218,7 +1228,7 @@ internal static class BrowserTextureRuntime
             var materialChunkIds =
                 new HashSet<FIoChunkId>();
 
-            foreach (var material in mesh.Materials)
+            foreach (var material in meshMaterials)
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
@@ -1472,12 +1482,24 @@ internal static class BrowserTextureRuntime
                     : resolved;
             }
 
-            BrowserMeshOutput.Emit(
-                mesh,
-                canonicalPath,
-                cancellationToken,
-                ResolveReferencePath,
-                ResolveReferencePackageId);
+            if (rootObject is USkeletalMesh skinned)
+            {
+                BrowserMeshOutput.Emit(
+                    skinned,
+                    canonicalPath,
+                    cancellationToken,
+                    ResolveReferencePath,
+                    ResolveReferencePackageId);
+            }
+            else
+            {
+                BrowserMeshOutput.Emit(
+                    (UStaticMesh)rootObject,
+                    canonicalPath,
+                    cancellationToken,
+                    ResolveReferencePath,
+                    ResolveReferencePackageId);
+            }
             return;
         }
 
