@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Run from the NovaSparx repository root. Needs: .NET 10 SDK, git, curl, python3.
 # Run from the repository root. Builds the browser runtime and pushes the archive
 # to the runtime-build branch.
 set -euo pipefail
