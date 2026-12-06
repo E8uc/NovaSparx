@@ -603,10 +603,21 @@ internal static class BrowserTextureRuntime
                     cleanDependencyToc,
                     out var external))
             {
-                var tocFile =
-                    FindToc(
-                        manifest,
-                        cleanDependencyToc);
+                // Studio meshes can depend on Live containers (and the reverse).
+                // This manifest does not have those, so the import stays
+                // unresolved instead of failing the whole preview.
+                FFileManifest tocFile;
+                try
+                {
+                    tocFile =
+                        FindToc(
+                            manifest,
+                            cleanDependencyToc);
+                }
+                catch (InvalidDataException)
+                {
+                    return null;
+                }
 
                 var tocStream =
                     tocFile.GetStream();
