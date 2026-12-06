@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Run from the repository root. Rebuilds the asset indexes for the current Fortnite
+# build and pushes the validated release to the data-build branch.
+set -euo pipefail
+
+if ! dotnet --list-sdks 2>/dev/null | grep -q '^10\.'; then
+  curl -sSfL https://dot.net/v1/dotnet-install.sh | bash -s -- --channel 10.0
+  export DOTNET_ROOT="$HOME/.dotnet" PATH="$HOME/.dotnet:$PATH"
+fi
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+echo "Reading the current build from Dilly..."
+echo '{"fortniteBuild":"none","manifestSources":{"live":{},"studio":{}}}' > "$work/current.json"
+node tools/check-live-build.mjs --current "$work/current.json" > "$work/build.json" || [ $? -eq 10 ]
+node -e 'const b=require(process.argv[1]);require("fs").writeFileSync(process.argv[2],JSON.stringify(b.manifestSources,null,2))' \
+  "$work/build.json" "$work/manifest-sources.json"
+echo "Build: $(node -p 'require(process.argv[1]).fortniteBuild' "$work/build.json")"
+
+echo "Building the indexes (this is the long step)..."
+dotnet run --project tools/NovaSparx.ReferenceIndex -c Release -- "$work/web/reference-index"
+
+mappings="$(ls -t "${TMPDIR:-/tmp}"/novasparx-reference-index/mappings/*.usmap | head -1)"
+python3 tools/create-browser-data-release.py \
+  --web-root "$work/web" --mappings "$mappings" \
+  --manifest-sources "$work/manifest-sources.json" --output "$work/release"
+
+index="$(mktemp -u)"
+export GIT_INDEX_FILE="$index"
+cp -r "$work/release" data-release
+git add -f data-release
+tree="$(git write-tree)"
+commit="$(git commit-tree "$tree" -m "Browser data $(date -u +%F)")"
+git push -f origin "$commit:refs/heads/data-build"
+rm -rf data-release "$index"
+echo "Done: the release is on the data-build branch."
