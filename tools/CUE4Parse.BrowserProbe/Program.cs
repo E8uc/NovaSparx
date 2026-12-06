@@ -145,18 +145,26 @@ if (texturePathArgument is not null)
             TimeSpan.FromSeconds(
                 300));
 
-    await BrowserTextureRuntime.RunAsync(
-        assetPath,
-        containerToc,
-        manifestUrl,
-        chunkBaseUrl,
-        mappingsApiUrl,
-        aesApiUrl,
-        packageIndexBaseUrl,
-        maxPreviewSize,
-        timeout.Token,
-        resolveMesh,
-        resolveAudio);
+    try
+    {
+        await BrowserTextureRuntime.RunAsync(
+            assetPath,
+            containerToc,
+            manifestUrl,
+            chunkBaseUrl,
+            mappingsApiUrl,
+            aesApiUrl,
+            packageIndexBaseUrl,
+            maxPreviewSize,
+            timeout.Token,
+            resolveMesh,
+            resolveAudio);
+    }
+    catch (Exception error)
+    {
+        BrowserErrorOutput.Report(error);
+        throw;
+    }
 
     return 0;
 }
