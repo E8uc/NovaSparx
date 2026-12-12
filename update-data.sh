@@ -41,7 +41,39 @@ if [ "$code" -ne 0 ]; then
   exit "$code"
 fi
 
-mappings="$(ls -t "${TMPDIR:-/tmp}"/novasparx-reference-index/mappings/*.usmap | head -1)"
+mappings="$work/current.usmap"
+node - "$mappings" <<'JS'
+const fs = require("fs"), zlib = require("zlib");
+const find = (v, out = []) => {
+  if (typeof v === "string") { if (/^https:\/\//.test(v) && /usmap/i.test(v)) out.push(v); }
+  else if (v && typeof v === "object") for (const x of Object.values(v)) find(x, out);
+  return out;
+};
+const score = u => (u.toLowerCase().endsWith(".usmap") ? 50 : 0) + (/latest/i.test(u) ? 10 : 0) - (/zst/i.test(u) ? 20 : 0);
+(async () => {
+  const direct = process.env.NOVASPARX_MAPPINGS_URL;
+  let urls = direct ? [direct] : [];
+  for (const api of ["https://fortnite-api.com/v1/mappings", "https://api.fortniteapi.com/v1/mappings"]) {
+    if (urls.length) break;
+    try {
+      const r = await fetch(api);
+      if (r.ok) urls = find(await r.json()).sort((a, b) => score(b) - score(a));
+    } catch {}
+  }
+  for (const url of urls) {
+    try {
+      let b = Buffer.from(await (await fetch(url)).arrayBuffer());
+      if (b[0] === 0x1f && b[1] === 0x8b) b = zlib.gunzipSync(b);
+      if (b.length < 32 || b.readUInt32BE(0) === 0x28b52ffd) continue;
+      fs.writeFileSync(process.argv[2], b);
+      console.log("Mappings: " + url);
+      return;
+    } catch {}
+  }
+  console.error("No usable .usmap found. Set NOVASPARX_MAPPINGS_URL to a raw or gzip .usmap link.");
+  process.exit(1);
+})();
+JS
 python3 tools/create-browser-data-release.py \
   --web-root "$work/web" --mappings "$mappings" \
   --manifest-sources "$work/manifest-sources.json" --output "$work/release"
