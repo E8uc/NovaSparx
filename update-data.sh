@@ -29,10 +29,14 @@ node -e 'const b=require(process.argv[1]);require("fs").writeFileSync(process.ar
 echo "Build: $(node -p 'require(process.argv[1]).fortniteBuild' "$work/build.json")"
 
 echo "Building the indexes (this is the long step)..."
+( while sleep 3; do awk '/MemTotal/{t=$2} /MemAvailable/{a=$2} END{print int((t-a)/1024)}' /proc/meminfo; done ) > "$work/mem.log" &
+sampler=$!
 code=0
 dotnet run --project tools/NovaSparx.ReferenceIndex -c Release -- "$work/web/reference-index" || code=$?
+kill "$sampler" 2>/dev/null || true
+echo "Peak memory use: $(sort -n "$work/mem.log" | tail -1) MB"
 if [ "$code" -ne 0 ]; then
-  echo "The index build stopped with exit code $code (137 means it ran out of memory)."
+  echo "The index build stopped with exit code $code (137 or 143 usually means the machine killed it for memory)."
   free -m
   exit "$code"
 fi
