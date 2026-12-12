@@ -1254,7 +1254,34 @@ var registryEntry =
                 pair.Value)
         .FirstOrDefault();
 
-if (registryEntry is null)
+FAssetRegistryState? parsedRegistry =
+    null;
+
+if (registryEntry is not null)
+{
+    try
+    {
+        Console.WriteLine(
+            $"Parsing {registryEntry.Path}...");
+
+        using var registryArchive =
+            registryEntry.CreateReader();
+
+        parsedRegistry =
+            new FAssetRegistryState(
+                registryArchive);
+    }
+    catch (Exception ex)
+    {
+        Console.WriteLine(
+            $"AssetRegistry.bin could not be read by this parser ({ex.Message}).");
+
+        registryEntry =
+            null;
+    }
+}
+
+if (registryEntry is null || parsedRegistry is null)
 {
     Console.WriteLine(
         "Current live Fortnite delivery does not expose AssetRegistry.bin through the mounted provider. " +
@@ -1328,15 +1355,8 @@ if (registryEntry is null)
     return;
 }
 
-Console.WriteLine(
-    $"Parsing {registryEntry.Path}...");
-
-using var archive =
-    registryEntry.CreateReader();
-
 var registry =
-    new FAssetRegistryState(
-        archive);
+    parsedRegistry;
 
 var classByPackage =
     registry
