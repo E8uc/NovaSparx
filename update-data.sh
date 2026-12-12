@@ -46,6 +46,12 @@ python3 tools/create-browser-data-release.py \
   --web-root "$work/web" --mappings "$mappings" \
   --manifest-sources "$work/manifest-sources.json" --output "$work/release"
 
+if [ -n "${NOVASPARX_NO_PUSH:-}" ]; then
+  rm -rf data-release-out && cp -r "$work/release" data-release-out
+  echo "Done: the release is in data-release-out (not pushed)."
+  exit 0
+fi
+
 index="$(mktemp -u)"
 export GIT_INDEX_FILE="$index"
 cp -r "$work/release" data-release
