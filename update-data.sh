@@ -11,6 +11,16 @@ fi
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
+# Small machines get killed while the archives are mounted, so add swap first.
+mem_mb="$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)"
+if [ "$mem_mb" -lt 14000 ] && ! swapon --show | grep -q /swapfile; then
+  echo "Only ${mem_mb} MB of RAM, adding swap..."
+  sudo fallocate -l 12G /swapfile && sudo chmod 600 /swapfile \
+    && sudo mkswap /swapfile >/dev/null && sudo swapon /swapfile \
+    || echo "Could not add swap, continuing without it."
+fi
+export DOTNET_GCConserveMemory=7 DOTNET_gcConcurrent=0 DOTNET_TieredPGO=0
+
 echo "Reading the current build from Dilly..."
 echo '{"fortniteBuild":"none","manifestSources":{"live":{},"studio":{}}}' > "$work/current.json"
 node tools/check-live-build.mjs --current "$work/current.json" > "$work/build.json" || [ $? -eq 10 ]
@@ -19,7 +29,13 @@ node -e 'const b=require(process.argv[1]);require("fs").writeFileSync(process.ar
 echo "Build: $(node -p 'require(process.argv[1]).fortniteBuild' "$work/build.json")"
 
 echo "Building the indexes (this is the long step)..."
-dotnet run --project tools/NovaSparx.ReferenceIndex -c Release -- "$work/web/reference-index"
+code=0
+dotnet run --project tools/NovaSparx.ReferenceIndex -c Release -- "$work/web/reference-index" || code=$?
+if [ "$code" -ne 0 ]; then
+  echo "The index build stopped with exit code $code (137 means it ran out of memory)."
+  free -m
+  exit "$code"
+fi
 
 mappings="$(ls -t "${TMPDIR:-/tmp}"/novasparx-reference-index/mappings/*.usmap | head -1)"
 python3 tools/create-browser-data-release.py \
