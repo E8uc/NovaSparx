@@ -20,12 +20,13 @@
 
     <EmbeddedResource Include="texture-fixture.json" LogicalName="texture-package-fixture.json" Condition="Exists('texture-fixture.json')" />
     <PackageReference Include="CUE4Parse-Conversion" Version="1.2.2.202609" Condition="'$(CUE4ParseSourceProject)' == ''" />
-    <ProjectReference Include="$(CUE4ParseSourceProject)/../CUE4Parse-Conversion/CUE4Parse-Conversion.csproj" Condition="'$(CUE4ParseSourceProject)' != ''" />
+    <ProjectReference Include="$(CUE4ParseSourceProject)/../../CUE4Parse-Conversion/CUE4Parse-Conversion.csproj" Condition="'$(CUE4ParseSourceProject)' != ''" />
     <EmbeddedResource Include="fixture.json" LogicalName="real-utoc-fixture.json" Condition="Exists('fixture.json')" />
     <PackageReference Include="CUE4Parse" Version="1.2.2.202609" Condition="'$(CUE4ParseSourceProject)' == ''" />
     <ProjectReference Include="$(CUE4ParseSourceProject)" Condition="'$(CUE4ParseSourceProject)' != ''" />
     <PackageReference Include="EpicManifestParser" Version="3.0.0-preview.1" />
-    <PackageReference Include="Microsoft.Bcl.Memory" Version="9.0.14" />
+    <PackageReference Include="Microsoft.Bcl.Memory" Version="9.0.14" Condition="'$(CUE4ParseSourceProject)' == ''" />
+    <PackageReference Include="Microsoft.Bcl.Memory" Version="11.0.0" Condition="'$(CUE4ParseSourceProject)' != ''" />
   </ItemGroup>
   <Target Name="NovaSparxRadaCompileFlags"
           BeforeTargets="_WasmWriteRspForCompilingNativeSourceFiles">
