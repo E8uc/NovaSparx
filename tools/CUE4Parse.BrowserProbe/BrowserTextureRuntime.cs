@@ -264,13 +264,27 @@ internal static class BrowserTextureRuntime
                     "Fortnite global BuildPatch manifest",
                     cancellationToken);
 
+            var globalManifest =
+                FBuildPatchAppManifest
+                    .Deserialize(
+                        globalBytes,
+                        options);
+
             globalTocFile =
                 FindToc(
-                    FBuildPatchAppManifest
-                        .Deserialize(
-                            globalBytes,
-                            options),
+                    globalManifest,
                     "global.utoc");
+
+            // global.ucas is read from the same Live manifest, so its
+            // partitions have to be reachable by name as well.
+            foreach (var extra in globalManifest.Files)
+            {
+                files.TryAdd(
+                    Normalize(
+                        extra.FileName)
+                        .TrimStart('/'),
+                    extra);
+            }
         }
 
         var targetTocFile =
