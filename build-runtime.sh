@@ -10,7 +10,21 @@ fi
 
 dotnet workload install wasm-tools
 bash tools/CUE4Parse.BrowserProbe/native/rada/fetch-sdk.sh
-dotnet publish tools/CUE4Parse.BrowserProbe/CUE4Parse.BrowserProbe.csproj --configuration Release
+# Fortnite 44.00 uses a newer container header than the CUE4Parse package, so build
+# against a pinned upstream source revision (set CUE4PARSE_deb2ff599033a7db99d7d5856521597cfa7c2b43="" to use the package).
+c4p_ref="${CUE4PARSE_deb2ff599033a7db99d7d5856521597cfa7c2b43-deb2ff599033a7db99d7d5856521597cfa7c2b43}"
+extra=()
+if [ -n "$c4p_ref" ]; then
+  c4p_dir="${TMPDIR:-/tmp}/CUE4Parse"
+  if [ ! -d "$c4p_dir/.git" ]; then
+    git clone --filter=blob:none https://github.com/FabianFG/CUE4Parse.git "$c4p_dir"
+  fi
+  git -C "$c4p_dir" fetch -q origin "$c4p_ref" || true
+  git -C "$c4p_dir" checkout -q "$c4p_ref"
+  git -C "$c4p_dir" submodule update --init --recursive -q || true
+  extra=(-p:CUE4ParseSourceProject="$c4p_dir/CUE4Parse/CUE4Parse.csproj")
+fi
+dotnet publish tools/CUE4Parse.BrowserProbe/CUE4Parse.BrowserProbe.csproj --configuration Release "${extra[@]}"
 
 out=tools/CUE4Parse.BrowserProbe/bin/Release/net10.0
 dotnet_js="$(find "$out" -type f -path '*/_framework/dotnet.js' -print -quit)"
