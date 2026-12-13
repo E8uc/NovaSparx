@@ -1,18 +1,19 @@
 import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
 const hosts=new Set(['fortnite-direct.dillycdn.com','stormforge.dillycdn.com']);
-export function compareBuilds(records,current) {
+export function compareBuilds(records,current,wanted) {
   if(!Array.isArray(records)||!current?.manifestSources||!current.fortniteBuild)throw new Error('Complete current release identity is required');
   const selected={};
   for(const [family,app] of [['live','Fortnite'],['studio','Fortnite_Studio']]) {
-    const candidates=records.filter(x=>x.appName===app&&x.labelName==='Live-Windows'&&!x.isBugBuild)
+    const candidates=records.filter(x=>x.appName===app&&(wanted?x.fullBuild===wanted:x.labelName==='Live-Windows'&&!x.isBugBuild))
       .filter(x=>/^\+\+Fortnite\+Release-\d+\.\d+-CL-\d+-Windows$/.test(x.fullBuild||''))
-      .sort((a,b)=>Number(b.fullBuild.match(/-CL-(\d+)/)[1])-Number(a.fullBuild.match(/-CL-(\d+)/)[1]));
+      .sort((a,b)=>Number(b.fullBuild.match(/-CL-(\d+)/)[1])-Number(a.fullBuild.match(/-CL-(\d+)/)[1])||
+        (b.labelName==='Live-Windows')-(a.labelName==='Live-Windows')||(!b.isBugBuild)-(!a.isBugBuild));
     const row=candidates[0];
     if(!row)throw new Error('Current '+family+' Windows build is unavailable');
     const url=new URL(row.downloadUrl);
     const latestCl=Number(row.fullBuild.match(/-CL-(\d+)/)[1]);
-    if(candidates.some(x=>Number(x.fullBuild.match(/-CL-(\d+)/)[1])===latestCl&&
+    if(!wanted&&candidates.some(x=>Number(x.fullBuild.match(/-CL-(\d+)/)[1])===latestCl&&
       (['id','fullBuild','hash','size'].some(key=>x[key]!==row[key])||new URL(x.downloadUrl).href!==url.href)))
       throw new Error('Conflicting '+family+' manifest identity at latest CL');
     if(url.protocol!=='https:'||!hosts.has(url.hostname)||url.username||url.password||!url.pathname.endsWith('.manifest')||
@@ -36,7 +37,8 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href) {
     try { for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>4*1024*1024)throw new Error('Build metadata exceeds4MiB');parts.push(value);} }
     catch(error){await reader.cancel().catch(()=>{});throw error;}
     const records=JSON.parse(Buffer.concat(parts).toString('utf8'));
-    const result=compareBuilds(records,current);console.log(JSON.stringify(result));
+    const wantedAt=process.argv.indexOf('--build');
+    const result=compareBuilds(records,current,wantedAt>0?process.argv[wantedAt+1]:undefined);console.log(JSON.stringify(result));
     process.exitCode=result.changed?10:0;
   }catch(error){console.error('Build preflight failed: '+error.message);process.exitCode=1;}
 }

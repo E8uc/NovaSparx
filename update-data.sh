@@ -24,15 +24,12 @@ export DOTNET_GCConserveMemory=7 DOTNET_gcConcurrent=0 DOTNET_TieredPGO=0
 echo "Reading the current build from Dilly..."
 echo '{"fortniteBuild":"none","manifestSources":{"live":{},"studio":{}}}' > "$work/current.json"
 node tools/check-live-build.mjs --current "$work/current.json" > "$work/build.json" || [ $? -eq 10 ]
-node -e 'const b=require(process.argv[1]);require("fs").writeFileSync(process.argv[2],JSON.stringify(b.manifestSources,null,2))' \
-  "$work/build.json" "$work/manifest-sources.json"
-echo "Build: $(node -p 'require(process.argv[1]).fortniteBuild' "$work/build.json")"
 
 echo "Building the indexes (this is the long step)..."
 ( while sleep 3; do awk '/MemTotal/{t=$2} /MemAvailable/{a=$2} END{print int((t-a)/1024)}' /proc/meminfo; done ) > "$work/mem.log" &
 sampler=$!
 code=0
-dotnet run --project tools/NovaSparx.ReferenceIndex -c Release -- "$work/web/reference-index" || code=$?
+dotnet run --project tools/NovaSparx.ReferenceIndex -c Release -- "$work/web/reference-index" 2>&1 | tee "$work/index.log" || code=${PIPESTATUS[0]}
 kill "$sampler" 2>/dev/null || true
 echo "Peak memory use: $(sort -n "$work/mem.log" | tail -1) MB"
 if [ "$code" -ne 0 ]; then
@@ -40,6 +37,13 @@ if [ "$code" -ne 0 ]; then
   free -m
   exit "$code"
 fi
+
+# Use the manifest records of the build the indexes were actually made from.
+built="$(grep -oE '\+\+Fortnite\+Release-[0-9.]+-CL-[0-9]+-Windows' "$work/index.log" | head -1)"
+echo "Indexed build: $built"
+node tools/check-live-build.mjs --current "$work/current.json" --build "$built" > "$work/build.json" || [ $? -eq 10 ]
+node -e 'const b=require(process.argv[1]);require("fs").writeFileSync(process.argv[2],JSON.stringify(b.manifestSources,null,2))' \
+  "$work/build.json" "$work/manifest-sources.json"
 
 mappings="$work/current.usmap"
 node - "$mappings" <<'JS'
