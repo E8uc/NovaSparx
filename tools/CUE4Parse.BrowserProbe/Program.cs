@@ -119,6 +119,22 @@ if (texturePathArgument is not null)
             args,
             "--resolve-texture-package-index-base=");
 
+    var globalManifestArgument =
+        args.FirstOrDefault(
+            argument =>
+                argument.StartsWith(
+                    "--resolve-texture-global-manifest-url=",
+                    StringComparison.Ordinal));
+
+    var globalManifestUrl =
+        globalManifestArgument is null
+            ? null
+            : globalManifestArgument[
+                "--resolve-texture-global-manifest-url=".Length..];
+
+    if (string.IsNullOrWhiteSpace(globalManifestUrl))
+        globalManifestUrl = null;
+
     var maxSizeArgument =
         args.FirstOrDefault(
             argument =>
@@ -158,7 +174,8 @@ if (texturePathArgument is not null)
             maxPreviewSize,
             timeout.Token,
             resolveMesh,
-            resolveAudio);
+            resolveAudio,
+            globalManifestUrl);
     }
     catch (Exception error)
     {

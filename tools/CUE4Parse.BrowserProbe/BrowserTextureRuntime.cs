@@ -71,7 +71,8 @@ internal static class BrowserTextureRuntime
         int maxPreviewSize,
         CancellationToken cancellationToken,
         bool resolveMesh = false,
-        bool resolveAudio = false)
+        bool resolveAudio = false,
+        string? globalManifestUrl = null)
     {
         if (!OperatingSystem.IsBrowser())
             throw new PlatformNotSupportedException(
@@ -239,10 +240,38 @@ internal static class BrowserTextureRuntime
                         group.First(),
                     StringComparer.OrdinalIgnoreCase);
 
-        var globalTocFile =
-            FindToc(
-                manifest,
-                "global.utoc");
+        FFileManifest globalTocFile;
+
+        try
+        {
+            globalTocFile =
+                FindToc(
+                    manifest,
+                    "global.utoc");
+        }
+        catch (InvalidDataException)
+            when (!string.IsNullOrWhiteSpace(globalManifestUrl))
+        {
+            // Studio builds ship without global.utoc; the Live manifest of the
+            // same build has it.
+            var globalBytes =
+                await GetBytesAsync(
+                    http,
+                    RequireHttpUri(
+                        globalManifestUrl!,
+                        "Fortnite global manifest"),
+                    MaxManifestBytes,
+                    "Fortnite global BuildPatch manifest",
+                    cancellationToken);
+
+            globalTocFile =
+                FindToc(
+                    FBuildPatchAppManifest
+                        .Deserialize(
+                            globalBytes,
+                            options),
+                    "global.utoc");
+        }
 
         var targetTocFile =
             FindToc(
