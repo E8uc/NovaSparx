@@ -521,8 +521,7 @@ internal static class LiveTextureProbe
             }
 
             var decoded =
-                texture.DecodeMip(
-                    mipIndex)
+                texture.DecodeMip(mipIndex, new CUE4Parse_Conversion.Options.ExportOptions())
                 ?? throw new InvalidDataException(
                     "Live Texture decoder produced no pixels.");
 

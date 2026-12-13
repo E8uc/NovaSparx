@@ -1551,8 +1551,7 @@ internal static class BrowserTextureRuntime
         }
 
         var decoded =
-            texture.DecodeMip(
-                mipIndex)
+            texture.DecodeMip(mipIndex, new CUE4Parse_Conversion.Options.ExportOptions())
             ?? throw new InvalidDataException(
                 "The browser Texture decoder produced no pixels.");
 

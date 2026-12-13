@@ -69,7 +69,7 @@ internal static partial class TexturePackageProbe
         if (mip.SizeX <= 0 || mip.SizeY <= 0 || (long)mip.SizeX * mip.SizeY > 256 * 256 || Hash(mip.BulkData.Data) != item.GetProperty("mipSha256").GetString())
             throw new InvalidDataException("Parsed mip differs from desktop or exceeds pixel budget");
         TextureDecoder.UseAssetRipperTextureDecoder = true;
-        var decoded = texture.DecodeMip(mipIndex) ?? throw new InvalidDataException("Browser texture decoder produced no pixels");
+        var decoded = texture.DecodeMip(mipIndex, new CUE4Parse_Conversion.Options.ExportOptions()) ?? throw new InvalidDataException("Browser texture decoder produced no pixels");
         if (decoded.Width != item.GetProperty("width").GetInt32() || decoded.Height != item.GetProperty("height").GetInt32() ||
             decoded.PixelFormat != EPixelFormat.PF_R8G8B8A8 || Hash(decoded.Data) != item.GetProperty("pixelsSha256").GetString())
             throw new InvalidDataException("Browser decoded pixels disagree with desktop CUE4Parse");
